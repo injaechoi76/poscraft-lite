@@ -1,0 +1,225 @@
+// 관리자 웹 — [처음 설정] 마법사 · 개점 전 초기화 · 샘플 메뉴 지우기 사전 (5개 국어 · ko 가 원문). 키 접두사: sw.
+import type { I18nEntry } from '@poscraft-lite/core';
+
+const L = (ko: string, en: string, id: string, zh: string, ja: string): I18nEntry => ({ ko, en, id, zh, ja });
+
+export const ADMIN_SETUP_DICT = {
+  'sw.title': L('처음 설정', 'First-time setup', 'Pengaturan awal', '首次设置', '初期設定'),
+  'sw.subtitle': L(
+    '매장을 열기 전에 꼭 필요한 것만 차례로 정합니다. 언제든 건너뛰고 나중에 다시 열 수 있습니다.',
+    'Set only what you need before opening, step by step. You can skip at any time and reopen it later.',
+    'Atur hal yang diperlukan sebelum buka, langkah demi langkah. Bisa dilewati kapan saja dan dibuka lagi nanti.',
+    '开业前按顺序设置必要的内容。可以随时跳过，之后再打开。',
+    '開店前に必要なことだけを順に決めます。いつでもスキップして、後でもう一度開けます。',
+  ),
+  'sw.reopen': L('처음 설정 다시 하기', 'Run first-time setup again', 'Ulangi pengaturan awal', '重新进行首次设置', '初期設定をやり直す'),
+  'sw.stepOf': L('{n} / {total} 단계', 'Step {n} of {total}', 'Langkah {n} dari {total}', '第 {n} / {total} 步', 'ステップ {n} / {total}'),
+  'sw.prev': L('이전', 'Back', 'Kembali', '上一步', '戻る'),
+  'sw.next': L('저장하고 다음', 'Save and next', 'Simpan dan lanjut', '保存并下一步', '保存して次へ'),
+  'sw.skipStep': L('이 단계 건너뛰기', 'Skip this step', 'Lewati langkah ini', '跳过此步', 'このステップをスキップ'),
+  'sw.later': L('나중에 하기', 'Do it later', 'Nanti saja', '以后再说', '後で行う'),
+  'sw.finish': L('설정 마치기', 'Finish setup', 'Selesaikan pengaturan', '完成设置', '設定を完了'),
+  'sw.saving': L('저장 중…', 'Saving…', 'Menyimpan…', '正在保存…', '保存中…'),
+  'sw.done': L('처음 설정을 마쳤습니다.', 'First-time setup is complete.', 'Pengaturan awal selesai.', '首次设置已完成。', '初期設定が完了しました。'),
+  'sw.linkedMainNote': L(
+    '이 PC 는 관리자 PC 와 연결된 메인 계산대입니다. 매장 정보·운영 방식·테이블은 관리자 PC 의 관리자 웹에서 정합니다.',
+    'This PC is a main register linked to the admin PC. Store info, operation mode and tables are set in the admin PC’s admin web.',
+    'PC ini adalah kasir utama yang tertaut ke PC admin. Info toko, mode operasi, dan meja diatur di web admin PC admin.',
+    '本机是已连接管理 PC 的主收银台。店铺信息、运营方式和桌台请在管理 PC 的管理网页中设置。',
+    'このPCは管理PCと連携したメインレジです。店舗情報・運営方式・テーブルは管理PCの管理Webで設定します。',
+  ),
+
+  // 1. 매장 정보
+  'sw.info.title': L('매장 정보', 'Store information', 'Informasi toko', '店铺信息', '店舗情報'),
+  'sw.info.desc': L(
+    '영수증 머리말에 찍히는 정보입니다. 나중에 [설정]에서도 고칠 수 있습니다.',
+    'Printed at the top of receipts. You can also change it later in [Settings].',
+    'Dicetak di bagian atas struk. Bisa diubah nanti di [Pengaturan].',
+    '打印在小票抬头，之后也可在[设置]中修改。',
+    'レシートの上部に印字されます。後で[設定]からも変更できます。',
+  ),
+  'sw.info.storeName': L('매장 이름', 'Store name', 'Nama toko', '店铺名称', '店舗名'),
+  'sw.info.bizNo': L('사업자등록번호', 'Business registration no.', 'NPWP / No. izin usaha', '营业执照号', '事業者登録番号'),
+  'sw.info.phone': L('전화번호', 'Phone', 'Telepon', '电话', '電話番号'),
+  'sw.info.address': L('주소', 'Address', 'Alamat', '地址', '住所'),
+  'sw.info.country': L('운영 국가', 'Country', 'Negara', '运营国家', '運営国'),
+  'sw.info.countryNote': L(
+    '국가는 설치할 때 고른 값입니다 (세금·끝전·결제 수단이 국가를 따릅니다).',
+    'The country was chosen at installation (tax, rounding and payment methods follow it).',
+    'Negara dipilih saat instalasi (pajak, pembulatan, dan metode pembayaran mengikutinya).',
+    '国家在安装时已选定（税费、尾数处理和支付方式随之设定）。',
+    '国は導入時に選んだ値です（税・端数・決済手段は国に従います）。',
+  ),
+  'sw.info.nameRequired': L('매장 이름을 넣어 주세요.', 'Please enter the store name.', 'Masukkan nama toko.', '请输入店铺名称。', '店舗名を入力してください。'),
+
+  // 2. 운영 방식
+  'sw.mode.title': L('운영 방식', 'Operation mode', 'Mode operasi', '运营方式', '運営方式'),
+  'sw.mode.desc': L(
+    '손님이 언제 계산하는지 고릅니다. 나중에 [설정]에서 바꿀 수 있습니다.',
+    'Choose when guests pay. You can change it later in [Settings].',
+    'Pilih kapan tamu membayar. Bisa diubah nanti di [Pengaturan].',
+    '选择顾客何时结账，之后可在[设置]中更改。',
+    'お客様がいつ会計するかを選びます。後で[設定]から変更できます。',
+  ),
+  'sw.mode.postpaid': L('후불 · 식당 (테이블에서 먹고 나갈 때 계산)', 'Pay later · restaurant (pay when leaving the table)', 'Bayar belakangan · restoran (bayar saat meninggalkan meja)', '后付 · 餐厅（用餐后离桌时结账）', '後払い · 飲食店（食事後に会計）'),
+  'sw.mode.prepaid': L('선불 · 카페/분식 (주문할 때 계산 + 호출번호)', 'Pay first · café/snack bar (pay when ordering + call number)', 'Bayar di muka · kafe/jajanan (bayar saat memesan + nomor panggil)', '先付 · 咖啡/小吃（点单时结账 + 叫号）', '先払い · カフェ/軽食（注文時に会計 + 呼び出し番号）'),
+
+  // 3. 부가 기능
+  'sw.feat.title': L('부가 기능', 'Optional features', 'Fitur tambahan', '附加功能', '追加機能'),
+  'sw.feat.desc': L(
+    '끄면 계산대 화면에서 관련 버튼과 영역이 숨겨집니다.',
+    'When off, the related buttons and areas are hidden on the register.',
+    'Jika dimatikan, tombol dan area terkait disembunyikan di kasir.',
+    '关闭后，收银界面会隐藏相关按钮和区域。',
+    'オフにするとレジ画面で関連するボタンと領域が隠れます。',
+  ),
+  'sw.feat.member': L('간편 회원 (포인트 · 스탬프 · 외상)', 'Simple membership (points · stamps · credit)', 'Member sederhana (poin · stempel · kasbon)', '简易会员（积分 · 集章 · 赊账）', '簡易会員（ポイント · スタンプ · ツケ）'),
+  'sw.feat.cdp': L('고객용 화면 (듀얼 모니터)', 'Customer display (dual monitor)', 'Layar pelanggan (monitor ganda)', '顾客显示屏（双显示器）', 'お客様用画面（デュアルモニター）'),
+
+  // 4. 테이블
+  'sw.tables.title': L('테이블', 'Tables', 'Meja', '桌台', 'テーブル'),
+  'sw.tables.desc': L(
+    '번호만 있는 테이블을 한 번에 만듭니다. 배치·이름·구역은 [테이블 배치] 메뉴에서 고칩니다.',
+    'Create numbered tables in one go. Layout, names and zones are edited in the [Tables] menu.',
+    'Buat meja bernomor sekaligus. Tata letak, nama, dan zona diubah di menu [Meja].',
+    '一次性创建带编号的桌台。布局、名称和区域在[桌台布局]菜单中修改。',
+    '番号だけのテーブルを一度に作ります。配置・名前・エリアは[テーブル配置]メニューで変更します。',
+  ),
+  'sw.tables.count': L('만들 테이블 수 (1~40)', 'Number of tables to create (1–40)', 'Jumlah meja yang dibuat (1–40)', '要创建的桌台数（1~40）', '作成するテーブル数（1〜40）'),
+  'sw.tables.existing': L(
+    '이미 테이블이 {n}개 있습니다. 더 만들거나 고치려면 [테이블 배치] 메뉴를 쓰세요.',
+    'There are already {n} tables. Use the [Tables] menu to add or edit them.',
+    'Sudah ada {n} meja. Gunakan menu [Meja] untuk menambah atau mengubahnya.',
+    '已有 {n} 张桌台。如需添加或修改，请使用[桌台布局]菜单。',
+    'すでにテーブルが {n} 個あります。追加・変更は[テーブル配置]メニューで行ってください。',
+  ),
+  'sw.tables.prepaidNote': L(
+    '선불(카페) 매장은 테이블 없이도 쓸 수 있습니다. 필요 없으면 이 단계를 건너뛰세요.',
+    'Pay-first (café) stores can work without tables. Skip this step if you do not need them.',
+    'Toko bayar di muka (kafe) bisa berjalan tanpa meja. Lewati langkah ini jika tidak perlu.',
+    '先付（咖啡）店铺没有桌台也能使用。不需要的话请跳过此步。',
+    '先払い（カフェ）の店舗はテーブルなしでも使えます。不要ならこのステップをスキップしてください。',
+  ),
+  'sw.tables.created': L('테이블 {n}개를 만들었습니다.', 'Created {n} tables.', '{n} meja dibuat.', '已创建 {n} 张桌台。', 'テーブルを {n} 個作成しました。'),
+
+  // 5. 시작 데이터
+  'sw.data.title': L('시작 데이터', 'Starting data', 'Data awal', '初始数据', '開始データ'),
+  'sw.data.sampleFound': L(
+    '샘플 메뉴가 들어 있습니다: 분류 {categories} · 옵션그룹 {groups} · 상품 {products} · 광고/배너 {ads} · 샘플 사원 {employees}. 상품·옵션·광고를 어떻게 등록하는지 보는 예시로 그대로 두어도 됩니다.',
+    'A sample menu is included: categories {categories} · option groups {groups} · products {products} · ads/banners {ads} · sample staff {employees}. You can keep it as an example of how to register products, options and ads.',
+    'Menu contoh tersedia: kategori {categories} · grup opsi {groups} · produk {products} · iklan/banner {ads} · staf contoh {employees}. Boleh dibiarkan sebagai contoh cara mendaftarkan produk, opsi, dan iklan.',
+    '包含示例菜单：分类 {categories} · 选项组 {groups} · 商品 {products} · 广告/横幅 {ads} · 示例员工 {employees}。可以保留，作为登记商品、选项和广告的示例。',
+    'サンプルメニューが入っています：分類 {categories} · オプショングループ {groups} · 商品 {products} · 広告/バナー {ads} · サンプル社員 {employees}。商品・オプション・広告の登録例としてそのまま残しても構いません。',
+  ),
+  'sw.data.noSample': L(
+    '샘플 메뉴가 없습니다. [상품 · 옵션] 메뉴에서 우리 매장 메뉴를 등록하세요.',
+    'There is no sample menu. Register your menu in the [Products · Options] menu.',
+    'Tidak ada menu contoh. Daftarkan menu toko Anda di menu [Produk · Opsi].',
+    '没有示例菜单。请在[商品 · 选项]菜单中登记本店菜单。',
+    'サンプルメニューはありません。[商品 · オプション]メニューで自店のメニューを登録してください。',
+  ),
+  'sw.data.keep': L('샘플 그대로 두기 (권장)', 'Keep the sample (recommended)', 'Biarkan contoh (disarankan)', '保留示例（推荐）', 'サンプルをそのまま残す（推奨）'),
+  'sw.data.clear': L(
+    '샘플 메뉴 지우기 — 상품·옵션·분류·샘플 광고·샘플 사원을 지우고 우리 메뉴를 새로 등록',
+    'Remove the sample menu — delete sample products, options, categories, ads and sample staff, then register your own',
+    'Hapus menu contoh — hapus produk, opsi, kategori, iklan, dan staf contoh, lalu daftarkan menu sendiri',
+    '删除示例菜单 — 删除示例商品、选项、分类、广告和示例员工，然后登记自己的菜单',
+    'サンプルメニューを削除 — サンプルの商品・オプション・分類・広告・社員を消して自店のメニューを登録',
+  ),
+  'sw.data.clearNote': L(
+    '직접 만든 상품·분류와 주방·프린터·테이블 설정은 남습니다. 샘플 사원은 PIN을 바꿨거나 쓴 기록이 있으면 남깁니다. 기본 사진 파일은 지우지 않습니다.',
+    'Products and categories you created, and kitchen, printer and table settings, are kept. Sample staff whose PIN was changed or who have records are kept. Built-in photo files are not deleted.',
+    'Produk dan kategori buatan Anda, serta pengaturan dapur, printer, dan meja tetap ada. Staf contoh yang PIN-nya sudah diganti atau punya catatan tetap ada. File foto bawaan tidak dihapus.',
+    '您自己创建的商品和分类以及厨房、打印机、桌台设置会保留。已改过 PIN 或有记录的示例员工也会保留。内置照片文件不会删除。',
+    '自分で作った商品・分類と、厨房・プリンター・テーブルの設定は残ります。PINを変更した、または記録があるサンプル社員は残します。内蔵の写真ファイルは削除しません。',
+  ),
+  'sw.data.cleared': L(
+    '샘플 메뉴를 지웠습니다 (상품 {products} · 옵션그룹 {groups} · 분류 {categories} · 광고 {ads} · 사원 {employees}).',
+    'Sample menu removed (products {products} · option groups {groups} · categories {categories} · ads {ads} · staff {employees}).',
+    'Menu contoh dihapus (produk {products} · grup opsi {groups} · kategori {categories} · iklan {ads} · staf {employees}).',
+    '已删除示例菜单（商品 {products} · 选项组 {groups} · 分类 {categories} · 广告 {ads} · 员工 {employees}）。',
+    'サンプルメニューを削除しました（商品 {products} · オプショングループ {groups} · 分類 {categories} · 広告 {ads} · 社員 {employees}）。',
+  ),
+  'sw.data.needReset': L(
+    '시험 주문·영수증이 남아 있어 샘플 메뉴를 지우려면 먼저 아래 [개점 전 초기화]를 하세요.',
+    'Test orders and receipts remain. To remove the sample menu, run [Pre-opening reset] below first.',
+    'Masih ada pesanan dan struk uji. Untuk menghapus menu contoh, jalankan [Reset sebelum buka] di bawah terlebih dahulu.',
+    '仍有测试订单和小票。要删除示例菜单，请先执行下方的[开业前初始化]。',
+    'テスト注文・レシートが残っています。サンプルメニューを削除するには、先に下の[開店前の初期化]を行ってください。',
+  ),
+
+  // 개점 전 초기화
+  'sw.reset.title': L('개점 전 초기화 (시험 거래 지우기)', 'Pre-opening reset (clear test transactions)', 'Reset sebelum buka (hapus transaksi uji)', '开业前初始化（清除测试交易）', '開店前の初期化（テスト取引を消す）'),
+  'sw.reset.desc': L(
+    '연습으로 만든 주문·영수증·결제·반품·시재 입출금·영업일·주방 표·승인 요청을 모두 지워 매출이 0 에서 시작하게 합니다. 메뉴·설정·사원·테이블·기기·변경로그는 남습니다. 지우기 전에 DB 전체를 백업 폴더에 자동 백업합니다.',
+    'Deletes all practice orders, receipts, payments, refunds, cash in/out, business days, kitchen tickets and approval requests so sales start from 0. Menu, settings, staff, tables, devices and the change log are kept. The whole database is backed up to the backup folder first.',
+    'Menghapus semua pesanan, struk, pembayaran, retur, kas masuk/keluar, hari usaha, tiket dapur, dan permintaan persetujuan latihan agar penjualan mulai dari 0. Menu, pengaturan, karyawan, meja, perangkat, dan log perubahan tetap ada. Seluruh database dicadangkan ke folder cadangan terlebih dahulu.',
+    '删除练习时产生的订单、小票、付款、退货、现金存取、营业日、厨房单和审批请求，使销售额从 0 开始。菜单、设置、员工、桌台、设备和变更日志会保留。删除前会先将整个数据库自动备份到备份文件夹。',
+    '練習で作った注文・レシート・決済・返品・現金入出金・営業日・厨房伝票・承認依頼をすべて消し、売上を 0 から始めます。メニュー・設定・社員・テーブル・機器・変更ログは残ります。消す前にDB全体をバックアップフォルダーへ自動バックアップします。',
+  ),
+  'sw.reset.counts': L(
+    '지금 남아 있는 거래: 주문 {orders} · 영수증 {receipts} · 시재 {cash} · 영업일 {days} · 회원 {members} · 근태 {attendance}',
+    'Current records: orders {orders} · receipts {receipts} · cash {cash} · business days {days} · members {members} · attendance {attendance}',
+    'Data saat ini: pesanan {orders} · struk {receipts} · kas {cash} · hari usaha {days} · member {members} · absensi {attendance}',
+    '当前记录：订单 {orders} · 小票 {receipts} · 现金 {cash} · 营业日 {days} · 会员 {members} · 考勤 {attendance}',
+    '現在の記録：注文 {orders} · レシート {receipts} · 現金 {cash} · 営業日 {days} · 会員 {members} · 勤怠 {attendance}',
+  ),
+  'sw.reset.members': L('회원과 포인트·스탬프 내역도 지우기', 'Also delete members and their point/stamp history', 'Hapus juga member dan riwayat poin/stempel', '同时删除会员及其积分/集章记录', '会員とポイント・スタンプ履歴も消す'),
+  'sw.reset.attendance': L('출퇴근 기록도 지우기', 'Also delete attendance records', 'Hapus juga catatan absensi', '同时删除考勤记录', '出退勤記録も消す'),
+  'sw.reset.do': L('시험 거래 지우기', 'Clear test transactions', 'Hapus transaksi uji', '清除测试交易', 'テスト取引を消す'),
+  'sw.reset.confirm': L(
+    '시험 거래를 지웁니다. 지운 뒤에는 백업 파일로만 되돌릴 수 있습니다. 계속할까요?',
+    'Test transactions will be deleted. Afterwards they can only be restored from the backup file. Continue?',
+    'Transaksi uji akan dihapus. Setelah itu hanya bisa dipulihkan dari file cadangan. Lanjutkan?',
+    '将删除测试交易，之后只能通过备份文件恢复。是否继续？',
+    'テスト取引を削除します。削除後はバックアップファイルからしか戻せません。続けますか？',
+  ),
+  'sw.reset.done': L('시험 거래를 지웠습니다. 백업: {file}', 'Test transactions cleared. Backup: {file}', 'Transaksi uji dihapus. Cadangan: {file}', '已清除测试交易。备份：{file}', 'テスト取引を消しました。バックアップ：{file}'),
+  'sw.reset.dayOpen': L(
+    '영업이 열려 있어(개점 상태) 지금은 초기화할 수 없습니다. 계산대에서 영업 마감을 먼저 하세요.',
+    'A business day is open, so the reset is not available now. Close the day on the register first.',
+    'Hari usaha masih terbuka, jadi reset belum bisa dilakukan. Tutup kasir dulu di kasir.',
+    '营业日仍处于开店状态，现在无法初始化。请先在收银台完成日结。',
+    '営業日が開いているため、今は初期化できません。先にレジで締めを行ってください。',
+  ),
+  'sw.mainPcOnly': L(
+    '지우기는 메인 계산대 PC 에서 연 관리자 웹에서만 할 수 있습니다.',
+    'Deleting is only possible from the admin web opened on the main register PC.',
+    'Penghapusan hanya bisa dilakukan dari web admin yang dibuka di PC kasir utama.',
+    '只能在主收银 PC 上打开的管理网页中执行删除。',
+    '削除はメインレジPCで開いた管理Webからのみ行えます。',
+  ),
+  'sw.syncLinked': L(
+    '2-PC 로 연결되어 있어 지우기를 할 수 없습니다. 먼저 [설정] > 2-PC 연결에서 연결을 해제하세요.',
+    'Deleting is unavailable while the 2 PCs are linked. Unlink first in [Settings] > 2-PC link.',
+    'Penghapusan tidak tersedia selama 2 PC tertaut. Putuskan dulu di [Pengaturan] > Tautan 2-PC.',
+    '双 PC 连接期间无法删除。请先在[设置] > 双 PC 连接中解除连接。',
+    '2PC連携中は削除できません。先に[設定] > 2PC連携で連携を解除してください。',
+  ),
+  'sw.pinTitle': L(
+    '확인을 위해 점주 또는 [설정] 권한자의 사원번호와 PIN 을 넣어 주세요.',
+    'To confirm, enter the employee no. and PIN of the owner or of someone with [Settings] permission.',
+    'Untuk konfirmasi, masukkan no. karyawan dan PIN pemilik atau pemegang izin [Pengaturan].',
+    '为确认操作，请输入店主或拥有[设置]权限者的员工号和 PIN。',
+    '確認のため、オーナーまたは[設定]権限者の社員番号とPINを入力してください。',
+  ),
+  'sw.empNo': L('사원번호', 'Employee no.', 'No. karyawan', '员工号', '社員番号'),
+  'sw.pin': L('PIN', 'PIN', 'PIN', 'PIN', 'PIN'),
+  'sw.pinRequired': L('사원번호와 PIN 을 넣어 주세요.', 'Enter the employee no. and PIN.', 'Masukkan no. karyawan dan PIN.', '请输入员工号和 PIN。', '社員番号とPINを入力してください。'),
+
+  // 6. 마침
+  'sw.finishTitle': L('준비 끝', 'All set', 'Siap', '准备完成', '準備完了'),
+  'sw.finishDesc': L(
+    '이제 계산대에서 영업을 시작할 수 있습니다. 결제 단말기·프린터·사원 PIN·백업은 각 메뉴에서 이어서 확인하세요. 이 마법사는 왼쪽 아래 [처음 설정 다시 하기]로 언제든 다시 열 수 있습니다.',
+    'You can now start trading on the register. Check payment terminals, printers, staff PINs and backups in their menus. Reopen this wizard any time with [Run first-time setup again] at the bottom left.',
+    'Sekarang Anda bisa mulai berjualan di kasir. Periksa terminal pembayaran, printer, PIN karyawan, dan cadangan di menu masing-masing. Buka lagi wizard ini kapan saja dengan [Ulangi pengaturan awal] di kiri bawah.',
+    '现在可以在收银台开始营业了。请在各菜单中继续确认支付终端、打印机、员工 PIN 和备份。随时可通过左下角的[重新进行首次设置]再次打开此向导。',
+    'これでレジで営業を始められます。決済端末・プリンター・社員PIN・バックアップは各メニューで続けて確認してください。このウィザードは左下の[初期設定をやり直す]からいつでも開けます。',
+  ),
+  'sw.summary.name': L('매장', 'Store', 'Toko', '店铺', '店舗'),
+  'sw.summary.mode': L('운영 방식', 'Mode', 'Mode', '运营方式', '運営方式'),
+  'sw.summary.tables': L('테이블', 'Tables', 'Meja', '桌台', 'テーブル'),
+  'sw.summary.products': L('상품', 'Products', 'Produk', '商品', '商品'),
+  'sw.on': L('켬', 'On', 'Aktif', '开启', 'オン'),
+  'sw.off': L('끔', 'Off', 'Nonaktif', '关闭', 'オフ'),
+} as const;

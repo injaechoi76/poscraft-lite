@@ -1,0 +1,14 @@
+{
+  "appId": "biz.poscraft.lite.kds",
+  "appName": "POSCraft Lite KDS",
+  "webDir": "dist",
+  "server": {
+    "cleartext": true,
+    "androidScheme": "http"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable"
+    }
+  }
+}

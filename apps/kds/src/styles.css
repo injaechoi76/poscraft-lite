@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+/* 스크롤 막대 — 터치 기기(태블릿 APK)라 막대를 감춘다. 손가락 스크롤은 그대로 된다.
+   ::-webkit-scrollbar 는 Chrome 83 WebView, scrollbar-width 는 최신 엔진용. */
+* {
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}

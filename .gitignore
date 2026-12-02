@@ -1,0 +1,52 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+release/
+*.tsbuildinfo
+
+# Local databases & runtime data
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+backup/
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.keystore
+*.jks
+keystore.properties
+*.local.json
+
+# Workspace temporary directory (CLAUDE.md rule)
+TEMP/
+
+# OS & editor files
+.DS_Store
+Thumbsumbs.db
+Thumbs.db
+*.log
+
+# 공개하지 않는 내부 작업 문서 (AI 작업 규칙 · 원본 추적 · 인수인계 · 공개 계획) — 이 PC 에만 둔다
+CLAUDE.md
+UPSTREAM.md
+upstream-log.md
+docs/90-*.md
+docs/91-*.md
+.claude/
+
+# 빌드 결과물 · 서명 설정 (설치 파일과 APK 는 GitHub Releases 로 올린다)
+TEMP/
+*.apk
+*.aab
+*.exe
+*signing*.properties
+*.keystore
+*.jks

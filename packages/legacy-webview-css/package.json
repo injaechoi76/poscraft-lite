@@ -1,0 +1,28 @@
+{
+  "name": "@poscraft-lite/legacy-webview-css",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": "IJ Choi",
+  "private": true,
+  "description": "Tailwind v4 출력 CSS 를 구형 Android 시스템 WebView(Chrome 83)에서도 쓰이게 내리는 빌드 단계",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "postcss": "^8.5.0",
+    "postcss-preset-env": "^10.0.0",
+    "postcss-selector-parser": "^7.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0"
+  }
+}

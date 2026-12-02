@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">POSCraft 店主</string>
+    <string name="title_activity_main">POSCraft 店主</string>
+    <string name="package_name">biz.poscraft.lite.boss</string>
+    <string name="custom_url_scheme">biz.poscraft.lite.boss</string>
+</resources>

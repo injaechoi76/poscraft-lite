@@ -1,0 +1,38 @@
+{
+  "name": "poscraft-lite",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": "IJ Choi",
+  "private": true,
+  "description": "POSCraft Lite — 단독매장용 설치형 통합 POS 패키지 (관리자 + POS 계산대 + KDS 4종(주방/서빙/픽업모니터/전체모니터) + 테이블오더 세트)",
+  "packageManager": "pnpm@10.18.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "corepack pnpm -r --filter \"./packages/**\" run build && corepack pnpm -r --filter \"./apps/**\" run build",
+    "typecheck": "corepack pnpm -r run typecheck",
+    "test": "corepack pnpm -r run test",
+    "check": "corepack pnpm typecheck && corepack pnpm test",
+    "dev:pos": "corepack pnpm --filter @poscraft-lite/pos dev",
+    "dev:admin": "corepack pnpm --filter @poscraft-lite/admin dev",
+    "dev:kds": "corepack pnpm --filter @poscraft-lite/kds dev",
+    "dev:table-order": "corepack pnpm --filter @poscraft-lite/table-order dev",
+    "dev:owner": "corepack pnpm --filter @poscraft-lite/owner-app dev",
+    "preview:all": "node tools/preview-all.mjs",
+    "start:store": "node tools/start-store-hub.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "prettier": "3.9.10",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "esbuild",
+      "electron"
+    ]
+  }
+}

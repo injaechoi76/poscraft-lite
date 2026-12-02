@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+/* 스크롤 막대 — 터치 기기(태블릿 APK)라 막대를 감춘다. 손가락 스크롤은 그대로 된다.
+   ::-webkit-scrollbar 는 Chrome 83 WebView, scrollbar-width 는 최신 엔진용. */
+* {
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 글자 크게 (2026-12-01 사용자 결정): 손님이 팔 길이 거리에서 보는 화면이라 기준 글자 크기를 125% 로 올린다.
+   Tailwind 의 글자 · 여백 · 폭은 모두 rem 이라 비율이 그대로 유지된 채 함께 커진다 (구형 WebView Chrome 83 도 같다). */
+html {
+  font-size: 125%;
+}

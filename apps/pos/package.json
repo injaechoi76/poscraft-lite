@@ -1,0 +1,36 @@
+{
+  "name": "@poscraft-lite/pos",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": "IJ Choi",
+  "type": "module",
+  "main": "./dist/main/index.js",
+  "scripts": {
+    "dev": "vite --port 5210",
+    "build": "tsc -p tsconfig.renderer.json --noEmit && vite build && tsc -p tsconfig.main.json",
+    "typecheck": "tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@poscraft-lite/core": "workspace:*",
+    "@poscraft-lite/db": "workspace:*",
+    "@poscraft-lite/hub-server": "workspace:*",
+    "@poscraft-lite/print": "workspace:*",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^38.0.0",
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 키오스크(기기 소유자)용 최소 정책 — 앱 고정 · 사용자 제한은 기기 소유자 권한으로 한다 -->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <force-lock />
+    </uses-policies>
+</device-admin>

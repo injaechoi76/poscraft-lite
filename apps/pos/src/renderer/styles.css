@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* 스크롤 막대 — 마우스로 쓰는 PC 화면이라 얇은(6px) 둥근 막대만 남긴다. 화살표 버튼·트랙 바탕은 없앤다.
+   어두운 화면·밝은 화면 모두에서 보이도록 반투명 회색 손잡이를 쓴다.
+   Chromium(Electron)은 scrollbar-width/color 를 주면 ::-webkit-scrollbar 를 무시하므로,
+   표준 속성은 ::-webkit-scrollbar 를 모르는 엔진(Firefox 등)에만 준다. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: rgb(128 128 128 / 0.45);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(128 128 128 / 0.7);
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(128 128 128 / 0.45) transparent;
+  }
+}

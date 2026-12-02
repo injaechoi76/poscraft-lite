@@ -1,0 +1,13 @@
+{
+  "appId": "biz.poscraft.lite.boss",
+  "appName": "POSCraft 사장님앱",
+  "webDir": "dist",
+  "server": {
+    "cleartext": true,
+    "androidScheme": "http",
+    "allowNavigation": [
+      "*.*.workers.dev",
+      "*.workers.dev"
+    ]
+  }
+}

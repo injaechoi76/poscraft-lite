@@ -1,0 +1,37 @@
+{
+  "name": "@poscraft-lite/hub-server",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": "IJ Choi",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@fastify/websocket": "^11.1.0",
+    "@poscraft-lite/core": "workspace:*",
+    "@poscraft-lite/db": "workspace:*",
+    "@poscraft-lite/print": "workspace:*",
+    "drizzle-orm": "^0.45.0",
+    "fastify": "^5.4.0",
+    "ws": "^8.18.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

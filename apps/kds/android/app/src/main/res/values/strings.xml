@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">POSCraft KDS</string>
+    <string name="title_activity_main">POSCraft KDS</string>
+    <string name="package_name">biz.poscraft.lite.kds</string>
+    <string name="custom_url_scheme">biz.poscraft.lite.kds</string>
+</resources>
