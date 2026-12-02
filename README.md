@@ -24,6 +24,10 @@
   <a href="https://www.injaechoi.me/">개발자 홈페이지</a>
 </p>
 
+<p align="center">
+  <img src="docs/images/demo.gif" alt="테이블오더에서 주문 → 주방 화면에 바로 뜸 → 계산대 테이블 화면" width="860">
+</p>
+
 ---
 
 ## POSCraft Lite 가 뭔가요?
@@ -86,7 +90,7 @@
 |---|---|
 | 주문 · 테이블 · 포장 · 골라서 결제 · 반품 · 마감 | **됨** — 금액은 화면 · 결제창 · 영수증 · 마감 · 리포트가 1원(1루피아)까지 맞도록 자동 시험으로 확인 |
 | 카드 · QRIS · 간편결제 (지금) | **수기 입력** — 단말기 · EDC · QRIS 앱에서 결제한 뒤 승인번호를 계산대에 입력. 프로그램이 승인번호를 지어내지 않습니다 |
-| 카드 · QRIS · 간편결제 자동 연동 (VAN · PG · 동적 QRIS · 은행 ECR) | **개발 예정** — 입력 항목은 관리자 화면에 모두 있음. 실제 단말기 · 업체 시험 전이라 "준비 중"으로 잠겨 있음 |
+| 카드 · QRIS · 간편결제 자동 연동 (VAN · PG · 동적 QRIS · 은행 ECR) | **개발 예정** — QRIS 자동 연동은 곧 개발합니다. 입력 항목은 관리자 화면에 모두 있음. 실제 단말기 · 업체 시험 전이라 "준비 중"으로 잠겨 있음 |
 | 테이블오더에서 손님이 바로 결제 | **개발 예정** — 지금은 손님이 계산대에서 결제 |
 | 태블릿 앱 자동 업데이트 | **됨** — 매장 와이파이 안에서 계산대가 새 버전을 내려줌(인터넷 · 스토어 불필요) |
 | 2-PC 분리 설치 | **시험 중** — 시뮬레이터로만 검증, 실제 PC 두 대 현장 시험 전 |
@@ -160,7 +164,7 @@ MIT 라이선스입니다. 누구나 무료로 쓰고, 고치고, 다시 나눌 
 <details>
 <summary><b>카드 결제는 어떻게 하나요?</b></summary>
 
-지금은 쓰시던 카드 단말기 · EDC · QRIS 앱으로 결제하고, 승인번호를 계산대 결제창에 넣습니다. 자동 연동에 필요한 입력 항목(VAN사 · PG사 · 단말기 연결 방식 · 가맹점 정보 등)은 관리자 화면에 모두 들어 있지만, 실제 단말기 · 업체와 시험하기 전이라 "준비 중"으로 잠가 두었습니다. 시험을 마친 연동부터 하나씩 엽니다. 시험하지 않은 연동을 "된다"고 열지는 않습니다.
+지금은 쓰시던 카드 단말기 · EDC · QRIS 앱으로 결제하고, 승인번호를 계산대 결제창에 넣습니다. 자동 연동에 필요한 입력 항목(VAN사 · PG사 · 단말기 연결 방식 · 가맹점 정보 등)은 관리자 화면에 모두 들어 있지만, 실제 단말기 · 업체와 시험하기 전이라 "준비 중"으로 잠가 두었습니다. QRIS 자동 연동은 곧 개발합니다. 시험을 마친 연동부터 하나씩 엽니다. 시험하지 않은 연동을 "된다"고 열지는 않습니다.
 </details>
 
 <details>
@@ -269,7 +273,7 @@ A free, MIT-licensed, offline-first POS for small restaurants, cafés and snack 
 - **Kitchen display (KDS)**: kitchen, serving, pickup board (reads call numbers aloud with the device's TTS) and an overview screen — on Android tablets or a PC monitor.
 - **Table-order tablets** (Android) with kiosk lock, and an **owner app** (Android) for live sales, remote approval of discounts/refunds and sold-out toggles. Remote access goes through the owner's **own** free Cloudflare account; no port forwarding.
 - **Country profiles**: South Korea and Indonesia (PBJT, service charge, Rp100 rounding). UI in Korean, English, Indonesian, Chinese and Japanese.
-- **Honest status**: card/QRIS payments are **manual entry for now** (pay on your terminal, type the approval number). Every setting needed for automatic terminal/gateway integration is already in the admin screen, but it has not been tested with real terminals or providers yet, so it stays locked as "coming soon" — we don't fake it. Paying directly from the table-order tablet is also coming. The two-PC setup has only been tested in a simulator.
+- **Honest status**: card/QRIS payments are **manual entry for now** (pay on your terminal, type the approval number). Every setting needed for automatic terminal/gateway integration is already in the admin screen, but it has not been tested with real terminals or providers yet, so it stays locked as "coming soon" — we don't fake it. QRIS integration is coming soon. Paying directly from the table-order tablet is also coming. The two-PC setup has only been tested in a simulator.
 - **Roadmap**: iPhone/iPad apps are planned. Running several branches from one screen is out of scope for Lite — use the [POSCraft main project](https://www.poscraft.biz/).
 - **Developer**: [https://www.injaechoi.me/](https://www.injaechoi.me/)
 
@@ -291,7 +295,7 @@ Aplikasi kasir (POS) open source berlisensi MIT. Cukup pasang di satu PC Windows
 - **Layar dapur (KDS)**: dapur, pelayan, layar pengambilan pesanan (nomor dipanggil dengan suara perangkat) dan layar ringkasan — di tablet Android atau monitor PC.
 - **Tablet pesan di meja** (Android) dengan mode kios, dan **aplikasi pemilik** (Android) untuk omzet hari ini, persetujuan diskon/retur dari jauh, dan tombol stok habis. Akses dari luar toko memakai akun Cloudflare gratis **milik pemilik sendiri**.
 - **Sudah siap untuk Indonesia**: PBJT, service charge, pembulatan Rp100. Tampilan dalam Bahasa Indonesia, Korea, Inggris, Mandarin, dan Jepang.
-- **Jujur soal status**: pembayaran kartu/QRIS **untuk saat ini input manual** (bayar di mesin EDC atau aplikasi QRIS, lalu ketik nomor persetujuan di kasir). Semua isian untuk integrasi otomatis (bank/EDC/PG/QRIS dinamis) sudah ada di layar admin, tetapi belum diuji dengan mesin dan penyedia sungguhan, jadi masih dikunci "segera hadir" — kami tidak memalsukannya. Pembayaran langsung dari tablet meja juga segera hadir.
+- **Jujur soal status**: pembayaran kartu/QRIS **untuk saat ini input manual** (bayar di mesin EDC atau aplikasi QRIS, lalu ketik nomor persetujuan di kasir). Semua isian untuk integrasi otomatis (bank/EDC/PG/QRIS dinamis) sudah ada di layar admin, tetapi belum diuji dengan mesin dan penyedia sungguhan, jadi masih dikunci "segera hadir" — kami tidak memalsukannya. Integrasi QRIS otomatis segera dikembangkan. Pembayaran langsung dari tablet meja juga segera hadir.
 - **Rencana**: aplikasi iPhone/iPad sedang direncanakan. Untuk banyak cabang dalam satu layar, gunakan [proyek utama POSCraft](https://www.poscraft.biz/).
 - **Pengembang**: [https://www.injaechoi.me/](https://www.injaechoi.me/)
 
