@@ -12,6 +12,8 @@ import {
   isPickupTargetOrder,
   makePosTxnId,
   nextCallNumber,
+  planRefundTenders,
+  refundPointShare,
   quotePartialRefund,
   resolveIdEdcBanks,
   type BillBreakdown,
@@ -126,6 +128,10 @@ export interface CloseSummaryView {
   refundCount: number;
   refundTotal: number;
   cashRefundTotal: number;
+  /** 반품 때 통째로 취소한 카드 결제 합 */
+  cardCancelTotal: number;
+  /** 취소한 카드 대신 다시 결제한 금액 합 (카드 차액 영수증 — byTender 의 카드에 들어 있다, 매출에는 없다) */
+  cardReapprovalTotal: number;
   netSales: number;
   cashInTotal: number;
   cashOutTotal: number;
@@ -560,13 +566,16 @@ export class StoreDomainService {
     const d = saleDate ?? this.getCurrentSaleDate();
     const day = this.db.select().from(schema.businessDays).where(eq(schema.businessDays.saleDate, d)).get();
 
-    const allReceipts = this.db
+    const dayReceipts = this.db
       .select()
       .from(schema.saleReceipts)
       .where(eq(schema.saleReceipts.saleDate, d))
       .all();
+    // 카드 차액 영수증은 매출이 아니다(원 영수증 매출 − 반품으로 이미 셈). 결제(카드 승인)만 센다
+    const allReceipts = dayReceipts.filter((r) => !r.originReceiptId);
+    const reapprovalReceipts = dayReceipts.filter((r) => r.originReceiptId);
 
-    const receiptIds = allReceipts.map((r) => r.receiptId);
+    const receiptIds = dayReceipts.map((r) => r.receiptId);
     const allPayments = receiptIds.length
       ? this.db.select().from(schema.payments).where(inArray(schema.payments.receiptId, receiptIds)).all()
       : [];
@@ -608,6 +617,8 @@ export class StoreDomainService {
     const grossSales = allReceipts.reduce((acc, r) => acc + r.totalAmount, 0);
     const refundTotal = allRefunds.reduce((acc, r) => acc + r.amount, 0);
     const cashRefundTotal = allRefunds.reduce((acc, r) => acc + r.cashRefundAmount, 0);
+    const cardCancelTotal = allRefunds.reduce((acc, r) => acc + (r.cardCancelAmount ?? 0), 0);
+    const cardReapprovalTotal = reapprovalReceipts.reduce((acc, r) => acc + r.totalAmount, 0);
     const cashSalesTotal = tenderMap.get('CASH')?.amount ?? 0;
     const cashInTotal = ioRows.filter((x) => x.ioType === 'IN').reduce((acc, x) => acc + x.amount, 0);
     const cashOutTotal = ioRows.filter((x) => x.ioType === 'OUT').reduce((acc, x) => acc + x.amount, 0);
@@ -634,6 +645,8 @@ export class StoreDomainService {
       refundCount: allRefunds.length,
       refundTotal,
       cashRefundTotal,
+      cardCancelTotal,
+      cardReapprovalTotal,
       netSales: grossSales - refundTotal,
       cashInTotal,
       cashOutTotal,
@@ -1600,22 +1613,54 @@ export class StoreDomainService {
       .where(eq(schema.saleReceipts.receiptId, receiptId))
       .get();
     if (!receipt) return null;
-    const ticketLines = this.db
-      .select()
-      .from(schema.orderLines)
-      .where(and(eq(schema.orderLines.ticketId, receipt.ticketId), eq(schema.orderLines.status, 'ACTIVE')))
-      .all();
+    const ticketLines = receipt.originReceiptId
+      ? [] // 카드 차액 영수증에는 상품이 없다
+      : this.db
+          .select()
+          .from(schema.orderLines)
+          .where(and(eq(schema.orderLines.ticketId, receipt.ticketId), eq(schema.orderLines.status, 'ACTIVE')))
+          .all();
     // 품목에 결제 영수증이 묶여 있으면(골라서 결제 도입 뒤) 그 영수증의 품목만, 예전 영수증이면 주문 전체
     const lines = ticketLines.some((l) => l.paidReceiptId) ? ticketLines.filter((l) => l.paidReceiptId === receiptId) : ticketLines;
-    const pays = this.db.select().from(schema.payments).where(eq(schema.payments.receiptId, receiptId)).all();
+    const pays = this.db.select().from(schema.payments).where(eq(schema.payments.receiptId, receiptId)).orderBy(asc(sql`rowid`)).all();
     const refunds = this.db
       .select()
       .from(schema.refundRecords)
       .where(eq(schema.refundRecords.receiptId, receiptId))
       .orderBy(desc(schema.refundRecords.refundedAt))
       .all();
+    // 이 영수증의 카드 차액 영수증들 (반품 때 카드를 취소하고 다시 결제한 것) — 다음 반품은 이 카드들까지 본다
+    const reapprovalReceipts = this.db
+      .select()
+      .from(schema.saleReceipts)
+      .where(eq(schema.saleReceipts.originReceiptId, receiptId))
+      .orderBy(asc(schema.saleReceipts.paidAt))
+      .all();
+    const reapprovalPayments = reapprovalReceipts.length
+      ? this.db
+          .select()
+          .from(schema.payments)
+          .where(inArray(schema.payments.receiptId, reapprovalReceipts.map((r) => r.receiptId)))
+          .orderBy(asc(sql`rowid`))
+          .all()
+      : [];
+    const originReceiptNo = receipt.originReceiptId
+      ? (this.db
+          .select({ receiptNo: schema.saleReceipts.receiptNo })
+          .from(schema.saleReceipts)
+          .where(eq(schema.saleReceipts.receiptId, receipt.originReceiptId))
+          .get()?.receiptNo ?? null)
+      : null;
 
-    return { receipt, lines, payments: pays, refunds };
+    return {
+      receipt,
+      lines,
+      payments: pays,
+      refunds,
+      reapprovalReceipts: reapprovalReceipts.map((r) => ({ receiptId: r.receiptId, receiptNo: r.receiptNo, totalAmount: r.totalAmount, paidAt: r.paidAt })),
+      reapprovalPayments,
+      originReceiptNo,
+    };
   }
 
   refundReceipt(input: {
@@ -1623,10 +1668,14 @@ export class StoreDomainService {
     reason: string;
     selectedQtyByLine?: Record<string, number>;
     employeeName?: string;
+    /** 카드를 취소하고 다시 결제한 승인 (planRefundTenders 의 reapprovals 순서). 직원이 단말기에서 받은 값만 — 없으면 비운다 */
+    reapprovals?: { approvalNo?: string | null; maskedCardNo?: string | null }[];
   }) {
     const detail = this.getReceiptDetail(input.receiptId);
     if (!detail) throw new LocalizedError('db.receiptNotFound');
     const { receipt, lines, payments: pays } = detail;
+    // 카드 차액 영수증은 따로 반품하지 않는다 — 원 영수증에서 반품하면 이 카드까지 함께 취소된다
+    if (receipt.originReceiptId) throw new LocalizedError('db.refundUseOriginReceipt', { no: String(detail.originReceiptNo ?? '').padStart(4, '0') }, { code: 'REFUND_USE_ORIGIN_RECEIPT', status: 409 });
     const remainingTotal = receipt.totalAmount - receipt.refundedAmount;
     if (remainingTotal <= 0) throw new LocalizedError('db.receiptFullyRefunded');
 
@@ -1676,15 +1725,118 @@ export class StoreDomainService {
 
       // 반품 비율은 누적 기준으로 계산한다 — 부분 반품을 여러 번 해도 마지막(전액)에 합계가 정확히 맞게.
       // 포인트로 결제한 몫은 반품 비율만큼 포인트로 돌려주고, 그 몫은 현금으로 돌려주지 않는다.
+      // 돈으로 돌려줄 몫은 단수 단위로 반올림하고 차이는 포인트로 (core refundPointShare, 2026-12-06 사용자 결정).
       const share = (whole: number, refundedTotal: number) =>
         refundedTotal >= receipt.totalAmount || receipt.totalAmount <= 0 ? whole : Math.floor((whole * refundedTotal) / receipt.totalAmount);
-      const returnedUsedPoints = share(receipt.usedPoints, newRefundedTotal) - share(receipt.usedPoints, receipt.refundedAmount);
+      const pointShare = (refundedTotal: number) =>
+        refundPointShare({ usedPoints: receipt.usedPoints, refundedTotal, receiptTotal: receipt.totalAmount, roundingUnit: preset.rounding.unit });
+      const returnedUsedPoints = pointShare(newRefundedTotal) - pointShare(receipt.refundedAmount);
       const revokedEarnedPoints = share(receipt.earnedPoints, newRefundedTotal) - share(receipt.earnedPoints, receipt.refundedAmount);
 
       const totalCashPaid = pays.filter((p) => p.tenderKind === 'CASH').reduce((acc, p) => acc + p.amount, 0);
       const prevCashRefunded = detail.refunds.reduce((acc, r) => acc + r.cashRefundAmount, 0);
       const availCashRefund = Math.max(0, totalCashPaid - prevCashRefunded);
-      const cashRefundAmount = Math.min(availCashRefund, Math.max(0, refundAmount - returnedUsedPoints));
+      const refundId = `RFD-${randomUUID().slice(0, 10)}`;
+
+      // 🔒 카드가 있으면 늘 카드 취소 후 재결제 (2026-12-06 사용자 결정, core planRefundTenders).
+      // 이 기능 전에 카드 정보 없이 기록된 반품이 있는 카드 영수증은 카드에 남은 금액을 알 수 없으므로 예전 규칙(현금 먼저 · 나머지 기록만)을 쓴다.
+      const liveCards = [...pays, ...detail.reapprovalPayments].filter((p) => p.tenderKind === 'CARD' && !p.canceledRefundId);
+      const legacyCardRefund = liveCards.length > 0 && detail.refunds.some((r) => r.cardCancelAmount === null);
+      const plan = legacyCardRefund
+        ? null
+        : planRefundTenders({
+            refundAmount,
+            returnedPoints: returnedUsedPoints,
+            cashAvailable: availCashRefund,
+            cards: liveCards.map((p) => ({ paymentId: p.paymentId, amount: p.amount })),
+          });
+      const cashRefundAmount = plan ? plan.cashRefund : Math.min(availCashRefund, Math.max(0, refundAmount - returnedUsedPoints));
+
+      let reapprovalReceiptId: string | null = null;
+      if (plan && plan.cardCancels.length > 0) {
+        const canceledIds = plan.cardCancels.map((c) => c.paymentId);
+        this.db.update(schema.payments).set({ canceledRefundId: refundId }).where(inArray(schema.payments.paymentId, canceledIds)).run();
+        // 앞서 만든 카드 차액 영수증의 카드가 모두 취소됐으면 그 영수증은 취소됨으로 보인다 (금액은 반품 기록의 카드 취소로 셈)
+        for (const rr of detail.reapprovalReceipts) {
+          const rp = detail.reapprovalPayments.filter((p) => p.receiptId === rr.receiptId);
+          if (rp.length > 0 && rp.every((p) => p.canceledRefundId || canceledIds.includes(p.paymentId))) {
+            this.db
+              .update(schema.saleReceipts)
+              .set({ status: 'REFUNDED', refundedAmount: rr.totalAmount })
+              .where(eq(schema.saleReceipts.receiptId, rr.receiptId))
+              .run();
+          }
+        }
+      }
+      if (plan && plan.reapprovals.length > 0) {
+        const s = this.getSettings();
+        const isTest = receipt.isTest;
+        reapprovalReceiptId = `RCP-${randomUUID().slice(0, 12)}`;
+        const lastReceipt = this.db
+          .select()
+          .from(schema.saleReceipts)
+          .where(eq(schema.saleReceipts.saleDate, currentSaleDate))
+          .orderBy(desc(schema.saleReceipts.receiptNo))
+          .get();
+        this.db
+          .insert(schema.saleReceipts)
+          .values({
+            receiptId: reapprovalReceiptId,
+            saleDate: currentSaleDate,
+            posNo: receipt.posNo,
+            receiptNo: (lastReceipt?.receiptNo ?? 0) + 1,
+            ticketId: receipt.ticketId,
+            tableLabel: receipt.tableLabel,
+            callNo: null,
+            serviceType: receipt.serviceType,
+            channel: 'MAIN_POS',
+            cashierName: input.employeeName ?? 'Admin',
+            memberId: null,
+            earnedPoints: 0,
+            usedPoints: 0,
+            grossSubtotal: plan.reapprovalTotal,
+            discountTotal: 0,
+            serviceCharge: 0,
+            taxableSupply: 0,
+            taxFreeAmount: 0,
+            taxAmount: 0,
+            roundingDelta: 0,
+            totalAmount: plan.reapprovalTotal,
+            refundedAmount: 0,
+            status: 'PAID',
+            isTest,
+            paidAt: nowIso,
+            requestId: null,
+            originReceiptId: receipt.receiptId,
+          })
+          .run();
+        const fromCard = new Map(liveCards.map((p) => [p.paymentId, p]));
+        plan.reapprovals.forEach((ra, i) => {
+          const src = fromCard.get(ra.fromPaymentId);
+          const given = input.reapprovals?.[i];
+          // 실매장 모드에서는 승인번호 · 카드번호를 지어내지 않는다 (직원이 넣은 값만, 시험 모드는 T 값)
+          this.db
+            .insert(schema.payments)
+            .values({
+              paymentId: `PAY-${randomUUID().slice(0, 10)}`,
+              receiptId: reapprovalReceiptId!,
+              tenderKind: 'CARD',
+              providerCode: src?.providerCode ?? null,
+              acquirerCode: src?.acquirerCode ?? null,
+              amount: ra.amount,
+              cashReceived: null,
+              cashChange: null,
+              cashReceiptNo: null,
+              cashReceiptType: null,
+              approvalNo: given?.approvalNo?.trim() || (isTest ? 'T0000002' : null),
+              maskedCardNo: given?.maskedCardNo?.trim() || (isTest ? 'TEST ****-****-****-0000' : null),
+              posTxnId: makePosTxnId({ storeCode: s.storeCode, posNo: receipt.posNo, tag: 'C', testMode: s.paymentTestMode as PaymentTestMode }),
+              isTest,
+              createdAt: nowIso,
+            })
+            .run();
+        });
+      }
 
       if (!receipt.isTest && receipt.memberId) {
         const m = this.db.select().from(schema.members).where(eq(schema.members.memberId, receipt.memberId)).get();
@@ -1758,7 +1910,7 @@ export class StoreDomainService {
       }
 
       const rec = {
-        refundId: `RFD-${randomUUID().slice(0, 10)}`,
+        refundId,
         receiptId: receipt.receiptId,
         saleDate: currentSaleDate,
         amount: refundAmount,
@@ -1768,6 +1920,10 @@ export class StoreDomainService {
         employeeName: input.employeeName ?? 'Admin',
         isTest: receipt.isTest,
         refundedAt: nowIso,
+        // 예전 규칙으로 처리한 카드 영수증은 이번에도 카드 정보 없이 남긴다(null)
+        cardCancelAmount: plan ? plan.cardCancelTotal : null,
+        cardReapprovalAmount: plan ? plan.reapprovalTotal : 0,
+        reapprovalReceiptId,
       };
       this.db.insert(schema.refundRecords).values(rec).run();
       this.recordAudit({

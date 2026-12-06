@@ -233,6 +233,15 @@ export function CashAndClosingView({ lang, settings, cashierName, onDayChanged }
           </div>
         </div>
 
+        {(summary.cardCancelTotal ?? 0) > 0 && (
+          <div className="rounded-xl bg-slate-950 border border-slate-800 px-4 py-2.5 text-xs text-slate-400">
+            {t('cash.cardReapprovalLine', lang, {
+              cancel: `${profile.currencySymbol} ${(summary.cardCancelTotal ?? 0).toLocaleString()}`,
+              reapproval: `${profile.currencySymbol} ${(summary.cardReapprovalTotal ?? 0).toLocaleString()}`,
+            })}
+          </div>
+        )}
+
         <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-2 text-xs">
           <div className="font-bold text-slate-200 mb-1">{t('cash.formulaTitle', lang)}</div>
           <div className="flex justify-between text-slate-400">

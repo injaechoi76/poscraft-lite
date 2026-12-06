@@ -35,6 +35,8 @@ export interface ReceiptTenderInput {
   cashReceiptNo?: string | null;
   cashReceived?: number | null;
   cashChange?: number | null;
+  /** 반품 때 통째로 취소한 카드 결제 */
+  canceled?: boolean;
 }
 
 export interface ReceiptPrintInput {
@@ -56,6 +58,8 @@ export interface ReceiptPrintInput {
   items: { name: string; qty: number; amount: number; optionsSummary?: string; takeout?: boolean }[];
   /** 테이블 주문을 영수증 여러 장으로 나눠 결제한 것 중 한 장 */
   splitPart?: boolean;
+  /** 카드 차액 영수증이면 원 영수증 번호 (반품 때 카드를 취소하고 다시 결제한 것 — 상품 · 세금 줄 없이 합계와 카드만) */
+  reapprovalOfReceiptNo?: number | null;
   bill: BillBreakdown;
   tenders: ReceiptTenderInput[];
   memberSummary?: { maskedName: string; earnedPoints: number; remainingPoints: number } | null;
@@ -120,6 +124,13 @@ export function formatReceiptText(input: ReceiptPrintInput): string {
   }
   lines.push(hr);
 
+  const b = input.bill;
+  if (input.reapprovalOfReceiptNo != null) {
+    lines.push(t('rcpt.reapprovalTitle', { no: String(input.reapprovalOfReceiptNo).padStart(4, '0') }));
+    lines.push(hr);
+    lines.push(`${t(isId ? 'rcpt.id.total' : 'rcpt.kr.total')}: ${amount(b.total)}`);
+  }
+
   if (input.splitPart) lines.push(t('rcpt.splitPart'));
   for (const item of input.items) {
     lines.push(`${item.name} x${item.qty}${item.takeout ? ` ${t('rcpt.takeoutItem')}` : ''}  ${money(item.amount)}`);
@@ -127,10 +138,11 @@ export function formatReceiptText(input: ReceiptPrintInput): string {
       lines.push(`  + ${item.optionsSummary}`);
     }
   }
-  lines.push(hr);
+  if (input.reapprovalOfReceiptNo == null) lines.push(hr);
 
-  const b = input.bill;
-  if (isId) {
+  if (input.reapprovalOfReceiptNo != null) {
+    // 카드 차액 영수증: 상품 · 세금 줄은 원 영수증에 있다
+  } else if (isId) {
     lines.push(`${t('rcpt.id.subtotal')}: ${amount(b.grossSubtotal)}`);
     if (b.discountTotal > 0) lines.push(`${t('rcpt.id.discount')}: -${amount(b.discountTotal)}`);
     if (b.serviceCharge > 0) lines.push(`${t('rcpt.id.service')}: ${amount(b.serviceCharge)}`);
@@ -157,6 +169,7 @@ export function formatReceiptText(input: ReceiptPrintInput): string {
   for (const tender of input.tenders) {
     const auth = tender.approvalNo ? ` (${tender.approvalNo})` : '';
     lines.push(`${receiptTenderLabel(tender, lang)}: ${money(tender.amount)}${auth}`);
+    if (tender.canceled) lines.push(`  ${t('rcpt.tenderCanceled')}`);
     if (tender.maskedCardNo) lines.push(`  ${tender.maskedCardNo}`);
     if (tender.cashReceiptNo) lines.push(`  ${t('rcpt.cashReceiptNo', { no: tender.cashReceiptNo })}`);
     if (isId && tender.tenderKind === 'QR' && input.qrisNmid) lines.push(`  QRIS NMID: ${input.qrisNmid}`);

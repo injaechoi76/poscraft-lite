@@ -67,6 +67,7 @@ export const ADMIN_SETTINGS_DICT = {
   'rpt.callNo': { ko: '호출 #{n}', en: 'Call #{n}', id: 'Panggilan #{n}', zh: '叫号 #{n}', ja: '呼出 #{n}' },
   'rpt.cashierPrefix': { ko: '담당:', en: 'Cashier:', id: 'Kasir:', zh: '经办：', ja: '担当：' },
   'rpt.refundLogTitle': { ko: '영수증 반품 · 환불 기록 ({n}건)', en: 'Receipt returns · refunds ({n})', id: 'Catatan retur · refund struk ({n})', zh: '小票退货 · 退款记录（{n}笔）', ja: 'レシートの返品・返金記録（{n}件）' },
+  'rpt.refundCardReapproval': { ko: '카드 취소 {cancel} → 카드 재결제 {reapproval}', en: 'Card canceled {cancel} → card re-charged {reapproval}', id: 'Kartu dibatalkan {cancel} → kartu ditagih ulang {reapproval}', zh: '取消刷卡 {cancel} → 重新刷卡 {reapproval}', ja: 'カード取消 {cancel} → カード再決済 {reapproval}' },
   'rpt.receiptNoReason': { ko: '영수증 #{no} · {reason}', en: 'Receipt #{no} · {reason}', id: 'Struk #{no} · {reason}', zh: '小票 #{no} · {reason}', ja: 'レシート #{no} ・{reason}' },
   'rpt.voidLogTitle': { ko: '주방 전송 라인 취소(VOID) 기록 ({n}건)', en: 'Cancelled (VOID) lines sent to the kitchen ({n})', id: 'Catatan pembatalan (VOID) item yang sudah dikirim ke dapur ({n})', zh: '已送厨房订单行的取消(VOID)记录（{n}笔）', ja: 'キッチン送信済み行の取消(VOID)記録（{n}件）' },
   'rpt.closingTitle': { ko: '영업일 개점 · 마감 시재 과부족 이력', en: 'Opening · closing cash over/short history', id: 'Riwayat kas awal · penutupan dan selisih lebih/kurang', zh: '营业日开店 · 结账备用金盈亏记录', ja: '営業日の開店・閉店時の現金過不足履歴' },

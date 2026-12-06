@@ -261,6 +261,11 @@ const RefundSchema = z.object({
   employeeName: z.string().optional(),
   /** 반품 권한이 없는 사원이 쓰는 승인 건 */
   approvalId: z.string().nullable().optional(),
+  /** 카드를 취소하고 다시 결제한 승인번호 · 카드번호 (core planRefundTenders 의 reapprovals 순서, 직원이 단말기에서 받은 값) */
+  reapprovals: z
+    .array(z.object({ approvalNo: z.string().max(40).nullable().optional(), maskedCardNo: z.string().max(40).nullable().optional() }))
+    .max(20)
+    .optional(),
 });
 
 const CategoryUpsertSchema = z.object({
@@ -2284,7 +2289,8 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
         takeout: l.takeoutYn,
       })),
       // 테이블 주문을 나눠 결제한 영수증이면 "이 영수증의 품목만"이라고 찍는다
-      splitPart: isSplitReceipt(detail.receipt.ticketId, detail.receipt.receiptId),
+      splitPart: !r.originReceiptId && isSplitReceipt(detail.receipt.ticketId, detail.receipt.receiptId),
+      reapprovalOfReceiptNo: detail.originReceiptNo,
       bill: {
         grossSubtotal: r.grossSubtotal,
         discountTotal: r.discountTotal,
@@ -2307,6 +2313,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
         cashReceiptNo: p.cashReceiptNo,
         cashReceived: p.cashReceived,
         cashChange: p.cashChange,
+        canceled: !!p.canceledRefundId,
       })),
       qrisNmid: (() => {
         try {
@@ -2640,6 +2647,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
         reason: body.reason,
         selectedQtyByLine: body.selectedQtyByLine,
         employeeName: staff.name,
+        reapprovals: body.reapprovals,
       });
       approvalUse?.assertWithin(updated.receipt.refundedAmount - refundedBefore);
       return updated;

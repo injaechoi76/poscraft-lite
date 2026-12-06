@@ -180,6 +180,8 @@ export const SERVER_HUB_DICT = {
   'rcpt.id.total': L('합계(TOTAL)', 'TOTAL', 'TOTAL', '合计（TOTAL）', '合計（TOTAL）'),
   'rcpt.cashChange': L('받은현금: {received} / 거스름돈: {change}', 'Cash received: {received} / Change: {change}', 'Tunai Diterima: {received} / Kembali: {change}', '实收现金：{received} / 找零：{change}', 'お預かり：{received} / お釣り：{change}'),
   'rcpt.takeoutItem': L('(포장)', '(takeout)', '(bungkus)', '(打包)', '(持ち帰り)'),
+  'rcpt.reapprovalTitle': L('[카드 차액 영수증] 원 영수증 #{no} 반품 뒤 카드 재결제', '[Card re-charge receipt] re-charged after a refund on receipt #{no}', '[Struk tagih ulang kartu] ditagih ulang setelah retur struk #{no}', '[刷卡补差小票] 原小票 #{no} 退货后重新刷卡', '[カード差額レシート] 元レシート #{no} 返品後にカード再決済'),
+  'rcpt.tenderCanceled': L('(반품으로 카드 취소됨)', '(card canceled for a refund)', '(kartu dibatalkan karena retur)', '(因退货已取消刷卡)', '(返品によりカード取消済み)'),
   'rcpt.splitPart': L('[나눠 결제] 이 영수증의 품목만', '[Split payment] items on this receipt only', '[Bayar terpisah] hanya item di struk ini', '[分开结账] 仅本小票商品', '[分割会計] このレシートの商品のみ'),
   'rcpt.member': L('회원 {name} | 적립 +{earned}P (보유 {balance}P)', 'Member {name} | +{earned}P (balance {balance}P)', 'Member {name} | +{earned}P (Saldo {balance}P)', '会员 {name} | 积分 +{earned}P（余额 {balance}P）', '会員 {name} | 付与 +{earned}P（保有 {balance}P）'),
   'rcpt.amountKrw': L('{amount}원', '₩{amount}', '₩{amount}', '₩{amount}', '₩{amount}'),

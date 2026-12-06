@@ -1802,6 +1802,14 @@ export function ReportsSection({ boot, lang }: { boot: AdminBootstrapPayload; la
                     <div>
                       <div className="font-bold">{t('rpt.receiptNoReason', lang, { no: rf.receiptNo, reason: rf.reason })}</div>
                       <div className="text-[11px] text-slate-500">{rf.employeeName} · {rf.refundedAt.slice(0, 16).replace('T', ' ')}</div>
+                      {(rf.cardCancelAmount ?? 0) > 0 && (
+                        <div className="text-[11px] text-sky-700">
+                          {t('rpt.refundCardReapproval', lang, {
+                            cancel: `${sym} ${(rf.cardCancelAmount ?? 0).toLocaleString()}`,
+                            reapproval: `${sym} ${(rf.cardReapprovalAmount ?? 0).toLocaleString()}`,
+                          })}
+                        </div>
+                      )}
                     </div>
                     <div className="font-extrabold text-rose-600">-{sym} {rf.amount.toLocaleString()}</div>
                   </div>

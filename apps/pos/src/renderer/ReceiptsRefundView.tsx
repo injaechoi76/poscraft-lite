@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { formatReceiptText, getCountryProfile, quotePartialRefund, receiptStoreInfo, tableDisplayName, type TaxProfilePreset, type UiLang } from '@poscraft-lite/core';
+import { formatReceiptText, getCountryProfile, planRefundTenders, quotePartialRefund, refundPointShare, receiptStoreInfo, tableDisplayName, type TaxProfilePreset, type UiLang } from '@poscraft-lite/core';
 import { posApi, storeBaseLang, type ReceiptDetailDto, type ReceiptDto, type StoreSettingsDto } from './api';
 import { t } from './i18n';
 import { RemoteApprovalModal } from './RemoteApprovalModal';
@@ -35,7 +35,10 @@ export function ReceiptsRefundView({
   const [pendingRefundApproval, setPendingRefundApproval] = useState<{
     fullRefund: boolean;
     amount: number;
+    reapprovalNos?: string[];
   } | null>(null);
+  /** 카드가 걸린 반품: 단말기에서 카드 취소 · 다시 결제를 마칠 때까지 보여 주는 순서와 새 승인번호 */
+  const [cardStep, setCardStep] = useState<{ fullRefund: boolean; reapprovalNos: string[] } | null>(null);
 
   const loadList = async () => {
     const rows = await posApi.listReceipts();
@@ -58,6 +61,7 @@ export function ReceiptsRefundView({
       }
       setRefundQtyMap(nextMap);
     }
+    setCardStep(null);
   }, [selected?.receipt.receiptId, selected?.receipt.refundedAmount]);
 
   const quotedPartial = useMemo(() => {
@@ -76,6 +80,29 @@ export function ReceiptsRefundView({
     });
   }, [selected, refundQtyMap, taxPreset.rounding]);
 
+  /** 🔒 허브와 같은 규칙(core planRefundTenders): 카드가 있으면 늘 카드를 통째로 취소하고 차액을 다시 결제 */
+  const planFor = (fullRefund: boolean) => {
+    if (!selected) return null;
+    const r = selected.receipt;
+    const refundAmt = fullRefund ? Math.max(0, r.totalAmount - r.refundedAmount) : quotedPartial;
+    const liveCards = [...selected.payments, ...(selected.reapprovalPayments ?? [])].filter((p) => p.tenderKind === 'CARD' && !p.canceledRefundId);
+    // 이 기능 전에 카드 정보 없이 기록된 반품이 있으면 허브가 예전 규칙을 쓴다
+    if (liveCards.length === 0 || selected.refunds.some((x) => x.cardCancelAmount == null)) return null;
+    const newRefunded = r.refundedAmount + refundAmt;
+    const share = (refunded: number) =>
+      refundPointShare({ usedPoints: r.usedPoints, refundedTotal: refunded, receiptTotal: r.totalAmount, roundingUnit: taxPreset.rounding.unit });
+    const cashPaid = selected.payments.filter((p) => p.tenderKind === 'CASH').reduce((a, p) => a + p.amount, 0);
+    const cashRefunded = selected.refunds.reduce((a, x) => a + x.cashRefundAmount, 0);
+    const plan = planRefundTenders({
+      refundAmount: refundAmt,
+      returnedPoints: share(newRefunded) - share(r.refundedAmount),
+      cashAvailable: Math.max(0, cashPaid - cashRefunded),
+      cards: liveCards.map((p) => ({ paymentId: p.paymentId, amount: p.amount })),
+    });
+    return { plan, liveCards };
+  };
+  const cardPlan = cardStep ? planFor(cardStep.fullRefund) : null;
+
   const receiptPreviewText = useMemo(() => {
     if (!selected) return '';
     const r = selected.receipt;
@@ -92,6 +119,7 @@ export function ReceiptsRefundView({
       isTest: r.isTest,
       callNo: r.callNo,
       tableLabel: r.tableLabel,
+      reapprovalOfReceiptNo: selected.originReceiptNo ?? null,
       items: selected.lines.map((l) => ({
         name: l.productName,
         qty: l.qty,
@@ -120,6 +148,7 @@ export function ReceiptsRefundView({
         approvalNo: p.approvalNo,
         cashReceived: p.cashReceived,
         cashChange: p.cashChange,
+        canceled: !!p.canceledRefundId,
       })),
       memberSummary:
         r.memberId && settings.memberEnabled
@@ -128,13 +157,23 @@ export function ReceiptsRefundView({
     });
   }, [selected, settings, baseLang]);
 
-  const executeRefund = async (fullRefund: boolean, approvedByLabel?: string, approvalId?: string) => {
+  /** 반품 버튼: 카드가 걸리면 단말기 순서(카드 취소 → 다시 결제 → 승인번호)를 먼저 보여 준다 */
+  const startRefund = (fullRefund: boolean) => {
+    const p = planFor(fullRefund);
+    if (p && p.plan.cardCancels.length > 0) {
+      setCardStep({ fullRefund, reapprovalNos: p.plan.reapprovals.map(() => '') });
+      return;
+    }
+    void executeRefund(fullRefund);
+  };
+
+  const executeRefund = async (fullRefund: boolean, approvedByLabel?: string, approvalId?: string, reapprovalNos?: string[]) => {
     if (!selected) return;
     const refundAmt = fullRefund
       ? Math.max(0, selected.receipt.totalAmount - selected.receipt.refundedAmount)
       : quotedPartial;
     if (!canRefund && !approvedByLabel) {
-      setPendingRefundApproval({ fullRefund, amount: refundAmt });
+      setPendingRefundApproval({ fullRefund, amount: refundAmt, reapprovalNos });
       return;
     }
     try {
@@ -146,11 +185,33 @@ export function ReceiptsRefundView({
         reasonWithApproval,
         fullRefund ? undefined : refundQtyMap,
         approvalId,
+        reapprovalNos?.map((no) => ({ approvalNo: no.trim() || null })),
       );
+      setCardStep(null);
       setSelected(updated);
       await loadList();
       onDataChanged();
-      setMessage(t(fullRefund ? 'refund.doneFull' : 'refund.donePartial', lang));
+      const done = t(fullRefund ? 'refund.doneFull' : 'refund.donePartial', lang);
+      // 카드 차액 영수증을 만들었으면 손님에게 줄 영수증을 바로 인쇄한다 (실패는 그대로 알린다)
+      const reapprovalId = updated.refunds[0]?.reapprovalReceiptId;
+      if (reapprovalId) {
+        const made = (updated.reapprovalReceipts ?? []).find((x) => x.receiptId === reapprovalId);
+        const madeText = t('refund.reapprovalMade', lang, { no: String(made?.receiptNo ?? '').padStart(4, '0') });
+        try {
+          const res = await posApi.printReceipt(reapprovalId, false);
+          setMessage(
+            `${done} ${madeText} ${
+              res.ok
+                ? t('refund.printSent', lang, { mode: res.mode, target: res.target ?? '' })
+                : t('refund.printError', lang, { msg: res.error ?? t('refund.checkConnection', lang) })
+            }`,
+          );
+        } catch (e) {
+          setMessage(`${done} ${madeText} ⚠️ ${(e as Error).message}`);
+        }
+        return;
+      }
+      setMessage(done);
     } catch (e) {
       setMessage(t('common.errorPrefix', lang, { msg: (e as Error).message }));
     }
@@ -187,6 +248,13 @@ export function ReceiptsRefundView({
                   <span className="text-sm font-bold">
                     #{String(r.receiptNo).padStart(4, '0')}{' '}
                     {r.callNo ? `· ${t('refund.callNo', lang, { no: r.callNo })}` : r.tableLabel ? `· ${tableDisplayName(r.tableLabel, lang)}` : ''}
+                    {r.originReceiptId && (
+                      <span className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold">
+                        {t('refund.reapprovalBadge', lang, {
+                          no: String(receipts.find((x) => x.receiptId === r.originReceiptId)?.receiptNo ?? '').padStart(4, '0'),
+                        })}
+                      </span>
+                    )}
                   </span>
                   <span
                     className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${
@@ -248,7 +316,7 @@ export function ReceiptsRefundView({
 
               <div className="space-y-3">
                 <h3 className="text-sm font-bold">{t('refund.processTitle', lang)}</h3>
-                <div className="text-xs text-slate-400">
+                <div className={`text-xs text-slate-400 ${selected.receipt.originReceiptId ? 'hidden' : ''}`}>
                   {t('refund.accumulated', lang, {
                     refunded: `${profile.currencySymbol} ${selected.receipt.refundedAmount.toLocaleString()}`,
                     remaining: `${profile.currencySymbol} ${(selected.receipt.totalAmount - selected.receipt.refundedAmount).toLocaleString()}`,
@@ -299,7 +367,64 @@ export function ReceiptsRefundView({
                   className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs"
                 />
 
-                {selected.receipt.status !== 'REFUNDED' && (
+                {selected.receipt.originReceiptId && (
+                  <div className="p-2.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-[11px] text-sky-200 font-semibold">
+                    {t('refund.reapprovalNotice', lang, { no: String(selected.originReceiptNo ?? '').padStart(4, '0') })}
+                  </div>
+                )}
+
+                {cardStep && cardPlan && (
+                  <div className="p-3 rounded-xl bg-slate-950 border border-amber-500/50 space-y-2 text-xs">
+                    <div className="font-extrabold text-amber-300">{t('refund.cardPlanTitle', lang)}</div>
+                    {cardPlan.plan.cardCancels.map((c) => {
+                      const p = cardPlan.liveCards.find((x) => x.paymentId === c.paymentId);
+                      return (
+                        <div key={c.paymentId} className="text-slate-200">
+                          {t('refund.cardCancelStep', lang, { amount: `${profile.currencySymbol} ${c.amount.toLocaleString()}`, no: p?.approvalNo ?? '-' })}
+                        </div>
+                      );
+                    })}
+                    {cardPlan.plan.reapprovals.map((ra, i) => (
+                      <div key={ra.fromPaymentId} className="space-y-1">
+                        <div className="text-slate-200">
+                          {t('refund.cardReapproveStep', lang, { amount: `${profile.currencySymbol} ${ra.amount.toLocaleString()}` })}
+                        </div>
+                        <input
+                          type="text"
+                          value={cardStep.reapprovalNos[i] ?? ''}
+                          onChange={(e) =>
+                            setCardStep((cs) => (cs ? { ...cs, reapprovalNos: cs.reapprovalNos.map((v, j) => (j === i ? e.target.value : v)) } : cs))
+                          }
+                          placeholder={t('refund.newApprovalPh', lang)}
+                          className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs"
+                        />
+                      </div>
+                    ))}
+                    {cardPlan.plan.cashRefund > 0 && (
+                      <div className="text-slate-200">
+                        {t('refund.cashRefundStep', lang, { amount: `${profile.currencySymbol} ${cardPlan.plan.cashRefund.toLocaleString()}` })}
+                      </div>
+                    )}
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setCardStep(null)}
+                        className="flex-1 py-2 rounded-lg bg-slate-800 font-bold"
+                      >
+                        {t('common.cancel', lang)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void executeRefund(cardStep.fullRefund, undefined, undefined, cardStep.reapprovalNos)}
+                        className="flex-[2] py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold"
+                      >
+                        {t('refund.cardPlanConfirm', lang)}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selected.receipt.status !== 'REFUNDED' && !selected.receipt.originReceiptId && !cardStep && (
                   <div className="space-y-2 pt-2">
                     {!canRefund && (
                       <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-200 font-semibold">
@@ -311,14 +436,14 @@ export function ReceiptsRefundView({
                     <button
                       type="button"
                       disabled={quotedPartial <= 0}
-                      onClick={() => void executeRefund(false)}
+                      onClick={() => startRefund(false)}
                       className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs"
                     >
                       {t('refund.partialBtn', lang, { amount: `${profile.currencySymbol} ${quotedPartial.toLocaleString()}` })}
                     </button>
                     <button
                       type="button"
-                      onClick={() => void executeRefund(true)}
+                      onClick={() => startRefund(true)}
                       className="w-full py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-xs"
                     >
                       {t('refund.fullBtn', lang, {
@@ -356,8 +481,9 @@ export function ReceiptsRefundView({
           onCancel={() => setPendingRefundApproval(null)}
           onApproved={(decidedBy, approvalId) => {
             const isFull = pendingRefundApproval.fullRefund;
+            const nos = pendingRefundApproval.reapprovalNos;
             setPendingRefundApproval(null);
-            void executeRefund(isFull, decidedBy, approvalId);
+            void executeRefund(isFull, decidedBy, approvalId, nos);
           }}
         />
       )}

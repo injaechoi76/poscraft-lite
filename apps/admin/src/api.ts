@@ -363,6 +363,9 @@ export interface SalesReportDto {
       saleDate: string;
       amount: number;
       cashRefundAmount: number;
+      /** 반품 때 통째로 취소한 카드 · 대신 다시 결제한 카드 (카드 차액 영수증) */
+      cardCancelAmount?: number;
+      cardReapprovalAmount?: number;
       reason: string;
       employeeName: string;
       refundedAt: string;

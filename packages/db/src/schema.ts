@@ -318,6 +318,8 @@ export const saleReceipts = sqliteTable('sale_receipts', {
   paidAt: text('paid_at').notNull(),
   /** 계산대가 결제창마다 만든 요청 번호 — 같은 번호의 결제가 다시 오면 이 영수증을 돌려준다 */
   requestId: text('request_id'),
+  /** 카드 차액 영수증이면 원 영수증 (반품 때 카드를 취소하고 다시 결제한 것 — 매출로 세지 않고 결제만 센다) */
+  originReceiptId: text('origin_receipt_id'),
 });
 
 export const payments = sqliteTable('payments', {
@@ -336,6 +338,8 @@ export const payments = sqliteTable('payments', {
   posTxnId: text('pos_txn_id').notNull(),
   isTest: integer('is_test', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
+  /** 반품 때 통째로 취소한 카드 결제면 그 반품 기록 */
+  canceledRefundId: text('canceled_refund_id'),
 });
 
 export const refundRecords = sqliteTable('refund_records', {
@@ -349,6 +353,11 @@ export const refundRecords = sqliteTable('refund_records', {
   employeeName: text('employee_name').notNull().default('Admin'),
   isTest: integer('is_test', { mode: 'boolean' }).notNull().default(false),
   refundedAt: text('refunded_at').notNull(),
+  /** 통째로 취소한 카드 금액 합 (예전 반품 기록은 null — 카드 정보 없이 기록됨) */
+  cardCancelAmount: integer('card_cancel_amount'),
+  /** 취소한 카드 대신 다시 결제한 금액 합 (카드 차액 영수증) */
+  cardReapprovalAmount: integer('card_reapproval_amount').notNull().default(0),
+  reapprovalReceiptId: text('reapproval_receipt_id'),
 });
 
 export const kdsTickets = sqliteTable('kds_tickets', {

@@ -64,6 +64,7 @@ export const SERVER_DB_DICT = {
   // ---------------------------------------------------------------- 영수증 · 반품
   'db.receiptNotFound': L('영수증을 찾을 수 없습니다.', 'Receipt not found.', 'Struk tidak ditemukan.', '找不到小票。', 'レシートが見つかりません。'),
   'db.receiptFullyRefunded': L('이미 전액 반품된 영수증입니다.', 'This receipt has already been fully refunded.', 'Struk ini sudah diretur seluruhnya.', '该小票已全额退货。', 'このレシートはすでに全額返品済みです。'),
+  'db.refundUseOriginReceipt': L('카드 차액 영수증은 따로 반품하지 않습니다. 원 영수증 #{no} 에서 반품해 주세요.', 'A card re-charge receipt cannot be refunded on its own. Refund the original receipt #{no}.', 'Struk tagih ulang kartu tidak bisa diretur sendiri. Silakan retur dari struk asli #{no}.', '刷卡补差小票不能单独退货，请在原小票 #{no} 中退货。', 'カード差額レシートは単独で返品できません。元のレシート #{no} で返品してください。'),
   'db.selectRefundQty': L('반품할 수량을 선택해 주세요.', 'Please select the quantity to refund.', 'Silakan pilih jumlah yang akan diretur.', '请选择退货数量。', '返品する数量を選択してください。'),
 
   // ---------------------------------------------------------------- 주방 스테이션 · 상품 · KDS

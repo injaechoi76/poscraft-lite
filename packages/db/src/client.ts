@@ -345,7 +345,8 @@ CREATE TABLE IF NOT EXISTS sale_receipts (
   status TEXT NOT NULL DEFAULT 'PAID',
   is_test INTEGER NOT NULL DEFAULT 0,
   paid_at TEXT NOT NULL,
-  request_id TEXT
+  request_id TEXT,
+  origin_receipt_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS payments (
@@ -363,7 +364,8 @@ CREATE TABLE IF NOT EXISTS payments (
   masked_card_no TEXT,
   pos_txn_id TEXT NOT NULL,
   is_test INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  canceled_refund_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS refund_records (
@@ -376,7 +378,10 @@ CREATE TABLE IF NOT EXISTS refund_records (
   lines_json TEXT NOT NULL DEFAULT '[]',
   employee_name TEXT NOT NULL DEFAULT 'Admin',
   is_test INTEGER NOT NULL DEFAULT 0,
-  refunded_at TEXT NOT NULL
+  refunded_at TEXT NOT NULL,
+  card_cancel_amount INTEGER,
+  card_reapproval_amount INTEGER NOT NULL DEFAULT 0,
+  reapproval_receipt_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS kds_tickets (
@@ -536,6 +541,22 @@ function ensureReceiptRequestIdColumn(sqlite: Database.Database): void {
   sqlite.exec('CREATE INDEX IF NOT EXISTS idx_sale_receipts_request_id ON sale_receipts(request_id) WHERE request_id IS NOT NULL');
 }
 
+/**
+ * 🔒 카드 취소 후 재결제 반품 (2026-12-06) — 카드 차액 영수증(sale_receipts.origin_receipt_id = 원 영수증),
+ * 취소한 카드 결제(payments.canceled_refund_id), 반품 기록의 카드 취소 · 재결제 금액. 예전 DB 에는 열을 더한다.
+ * 예전 반품 기록은 card_cancel_amount 가 NULL 로 남아 "카드 정보 없이 기록된 반품"으로 구분된다.
+ */
+function ensureCardReapprovalColumns(sqlite: Database.Database): void {
+  const has = (table: string) => (sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  if (!has('sale_receipts').includes('origin_receipt_id')) sqlite.exec('ALTER TABLE sale_receipts ADD COLUMN origin_receipt_id TEXT');
+  if (!has('payments').includes('canceled_refund_id')) sqlite.exec('ALTER TABLE payments ADD COLUMN canceled_refund_id TEXT');
+  const rf = has('refund_records');
+  if (!rf.includes('card_cancel_amount')) sqlite.exec('ALTER TABLE refund_records ADD COLUMN card_cancel_amount INTEGER');
+  if (!rf.includes('card_reapproval_amount')) sqlite.exec('ALTER TABLE refund_records ADD COLUMN card_reapproval_amount INTEGER NOT NULL DEFAULT 0');
+  if (!rf.includes('reapproval_receipt_id')) sqlite.exec('ALTER TABLE refund_records ADD COLUMN reapproval_receipt_id TEXT');
+  sqlite.exec('CREATE INDEX IF NOT EXISTS idx_sale_receipts_origin ON sale_receipts(origin_receipt_id) WHERE origin_receipt_id IS NOT NULL');
+}
+
 export function openLiteDb(dbPath: string = ':memory:'): OpenedLiteDb {
   if (dbPath !== ':memory:') {
     mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
@@ -551,6 +572,7 @@ export function openLiteDb(dbPath: string = ':memory:'): OpenedLiteDb {
   ensureRelayCustomHostnameColumn(sqlite);
   ensureTakeoutAndPartialPayColumns(sqlite);
   ensureReceiptRequestIdColumn(sqlite);
+  ensureCardReapprovalColumns(sqlite);
   ensureDeviceAdminPinColumns(sqlite);
   normalizeLegacyTableLabels({ sqlite });
   // 2-PC 동기화 표 · 사원 PIN 변경 시각 (docs/03-two-pc-sync.md)

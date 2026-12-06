@@ -308,6 +308,67 @@ export function quotePartialRefund(params: {
 }
 
 /**
+ * 반품 누계(refundedTotal)까지 포인트로 돌려준 몫의 누계 (2026-12-06 사용자 결정 "돈은 반올림").
+ * 돈으로 돌려줄 몫(반품 누계 − 포인트 몫)을 단수 단위(ID Rp 100)로 반올림하고, 차이는 포인트 몫에 넣는다
+ * — 포인트를 비율대로 내림하면 돈 몫이 단위를 벗어나 현금으로 줄 수 없는 금액(예: Rp 40,336)이 나왔다.
+ * 전액 반품이면 쓴 포인트를 모두 돌려준다. 허브 · 계산대 화면 · 시뮬레이터가 같이 쓴다.
+ */
+export function refundPointShare(params: { usedPoints: number; refundedTotal: number; receiptTotal: number; roundingUnit: number }): number {
+  const used = Math.max(0, params.usedPoints);
+  if (params.refundedTotal >= params.receiptTotal || params.receiptTotal <= 0) return used;
+  if (used <= 0 || params.refundedTotal <= 0) return 0;
+  const proportional = Math.floor((used * params.refundedTotal) / params.receiptTotal);
+  const money = roundAmount(params.refundedTotal - proportional, params.roundingUnit, 'NEAREST');
+  return Math.min(used, Math.max(0, params.refundedTotal - money));
+}
+
+/**
+ * 🔒 반품 금액을 어느 결제에서 돌려줄지 (2026-12-06 사용자 결정 — "카드가 있으면 늘 카드 취소 후 재결제"):
+ * - 지금은 수기 단말기라 카드 부분취소를 할 수 없다고 본다. 그래서 반품 몫이 걸린 카드는 그 카드 결제를 통째로 취소하고,
+ *   (그 카드 금액 − 걸린 몫)을 새 승인으로 다시 결제한다(카드 차액 영수증).
+ * - 카드가 여러 장이면(더치페이) 마지막 카드부터 반품 몫을 떠안는다. 건드리지 않은 카드는 그대로 둔다.
+ * - 포인트로 낸 몫은 반품 비율만큼 포인트로 돌려주고(returnedPoints), 카드로 모자란 나머지만 현금으로 돌려준다.
+ * - 그래도 남는 몫(QR · 간편결제 · 상품권 등)은 지금처럼 금액만 기록한다.
+ * 계산대 화면과 허브가 같은 함수를 쓴다.
+ */
+export function planRefundTenders(params: {
+  /** 이번 반품 금액 */
+  refundAmount: number;
+  /** 이번 반품에서 포인트로 돌려주는 몫 */
+  returnedPoints: number;
+  /** 아직 돌려주지 않은 현금 */
+  cashAvailable: number;
+  /** 아직 취소되지 않은 카드 결제 (결제한 순서) */
+  cards: { paymentId: string; amount: number }[];
+}): {
+  cardCancels: { paymentId: string; amount: number; absorbed: number }[];
+  reapprovals: { fromPaymentId: string; amount: number }[];
+  cardCancelTotal: number;
+  reapprovalTotal: number;
+  cashRefund: number;
+} {
+  let rest = Math.max(0, params.refundAmount - Math.max(0, params.returnedPoints));
+  const cardCancels: { paymentId: string; amount: number; absorbed: number }[] = [];
+  const reapprovals: { fromPaymentId: string; amount: number }[] = [];
+  for (const card of [...params.cards].reverse()) {
+    if (rest <= 0) break;
+    if (card.amount <= 0) continue;
+    const absorbed = Math.min(rest, card.amount);
+    cardCancels.push({ paymentId: card.paymentId, amount: card.amount, absorbed });
+    if (card.amount > absorbed) reapprovals.push({ fromPaymentId: card.paymentId, amount: card.amount - absorbed });
+    rest -= absorbed;
+  }
+  const cashRefund = Math.min(Math.max(0, params.cashAvailable), rest);
+  return {
+    cardCancels,
+    reapprovals,
+    cardCancelTotal: cardCancels.reduce((acc, c) => acc + c.amount, 0),
+    reapprovalTotal: reapprovals.reduce((acc, r) => acc + r.amount, 0),
+    cashRefund,
+  };
+}
+
+/**
  * 한국 세법 봉사료(Service Charge) 원천징수 대상 판정기 (docs/02-kr-payments-deep-dive.md §3):
  * 공급대가(또는 공급가액) 대비 봉사료 비율이 20%를 초과하면 소득세 5% + 지방소득세 0.5% = 5.5% 원천징수 경고 및 세액 산출.
  */

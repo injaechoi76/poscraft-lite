@@ -13,6 +13,7 @@ import {
   makePosTxnId,
   nextCallNumber,
   parsePairingQueryParams,
+  planRefundTenders,
   quotePartialRefund,
   saveBrowserPinnedHub,
   type BillBreakdown,
@@ -225,6 +226,8 @@ export interface ReceiptDto {
   status: 'PAID' | 'PARTIAL_REFUNDED' | 'REFUNDED';
   isTest: boolean;
   paidAt: string;
+  /** 카드 차액 영수증이면 원 영수증 (반품 때 카드를 취소하고 다시 결제한 것) */
+  originReceiptId?: string | null;
 }
 
 export interface PaymentDto {
@@ -243,6 +246,8 @@ export interface PaymentDto {
   posTxnId: string;
   isTest: boolean;
   createdAt: string;
+  /** 반품 때 통째로 취소한 카드 결제면 그 반품 기록 */
+  canceledRefundId?: string | null;
 }
 
 export interface RefundRecordDto {
@@ -253,6 +258,10 @@ export interface RefundRecordDto {
   cashRefundAmount: number;
   reason: string;
   refundedAt: string;
+  /** 통째로 취소한 카드 금액 (예전 기록은 null) */
+  cardCancelAmount?: number | null;
+  cardReapprovalAmount?: number;
+  reapprovalReceiptId?: string | null;
 }
 
 /** 계산대 [프린터 설정] — 허브 GET /api/pos/printer-setup */
@@ -307,6 +316,11 @@ export interface ReceiptDetailDto {
   lines: OrderLineDto[];
   payments: PaymentDto[];
   refunds: RefundRecordDto[];
+  /** 이 영수증의 카드 차액 영수증과 그 카드 결제 (다음 반품은 이 카드까지 본다) */
+  reapprovalReceipts?: { receiptId: string; receiptNo: number; totalAmount: number; paidAt: string }[];
+  reapprovalPayments?: PaymentDto[];
+  /** 카드 차액 영수증이면 원 영수증 번호 */
+  originReceiptNo?: number | null;
 }
 
 export interface CashIoDto {
@@ -332,6 +346,9 @@ export interface CloseSummaryDto {
   refundCount: number;
   refundTotal: number;
   cashRefundTotal: number;
+  /** 반품 때 통째로 취소한 카드 · 대신 다시 결제한 카드 (카드 차액 영수증, byTender 카드에 들어 있음) */
+  cardCancelTotal?: number;
+  cardReapprovalTotal?: number;
   netSales: number;
   cashInTotal: number;
   cashOutTotal: number;
@@ -1249,11 +1266,13 @@ export const posApi = {
     selectedQtyByLine?: Record<string, number>,
     /** 반품 권한이 없는 사원이 받은 승인 건 */
     approvalId?: string | null,
+    /** 카드를 취소하고 다시 결제한 승인번호 (planRefundTenders 의 reapprovals 순서) */
+    reapprovals?: { approvalNo?: string | null }[],
   ): Promise<ReceiptDetailDto> {
     if (isHubOnline) {
       return hubFetch<ReceiptDetailDto>(`/api/receipts/${receiptId}/refund`, {
         method: 'POST',
-        body: JSON.stringify({ reason, selectedQtyByLine, approvalId }),
+        body: JSON.stringify({ reason, selectedQtyByLine, approvalId, reapprovals }),
       });
     }
     const found = previewState.receipts.find((r) => r.receipt.receiptId === receiptId);
@@ -1281,15 +1300,29 @@ export const posApi = {
     found.receipt.status = found.receipt.refundedAmount >= found.receipt.totalAmount ? 'REFUNDED' : 'PARTIAL_REFUNDED';
     const cashPaid = found.payments.filter((p) => p.tenderKind === 'CASH').reduce((a, b) => a + b.amount, 0);
     const prevCashRef = found.refunds.reduce((a, b) => a + b.cashRefundAmount, 0);
-    const cashRef = Math.min(Math.max(0, cashPaid - prevCashRef), refundAmt);
+    // 허브와 같은 규칙: 카드가 있으면 카드를 통째로 취소하고 차액을 다시 결제 (미리보기는 차액 영수증을 따로 만들지 않는다)
+    const plan = planRefundTenders({
+      refundAmount: refundAmt,
+      returnedPoints: 0,
+      cashAvailable: Math.max(0, cashPaid - prevCashRef),
+      cards: found.payments.filter((p) => p.tenderKind === 'CARD' && !p.canceledRefundId).map((p) => ({ paymentId: p.paymentId, amount: p.amount })),
+    });
+    const refundId = `RFD-${Date.now()}`;
+    for (const c of plan.cardCancels) {
+      const p = found.payments.find((x) => x.paymentId === c.paymentId);
+      if (p) p.canceledRefundId = refundId;
+    }
     found.refunds.unshift({
-      refundId: `RFD-${Date.now()}`,
+      refundId,
       receiptId,
       saleDate: found.receipt.saleDate,
       amount: refundAmt,
-      cashRefundAmount: cashRef,
+      cashRefundAmount: plan.cashRefund,
       reason,
       refundedAt: new Date().toISOString(),
+      cardCancelAmount: plan.cardCancelTotal,
+      cardReapprovalAmount: plan.reapprovalTotal,
+      reapprovalReceiptId: null,
     });
     return { ...found };
   },

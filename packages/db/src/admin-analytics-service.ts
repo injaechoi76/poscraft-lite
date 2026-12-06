@@ -57,14 +57,17 @@ export function buildFullSalesAnalytics(
   const lang = params.lang ?? storeBaseLang(params.country);
   const otherLabel = serverText('report.other', lang);
 
-  const receipts = db
+  const rangeReceipts = db
     .select()
     .from(schema.saleReceipts)
     .where(and(gte(schema.saleReceipts.saleDate, params.fromDate), lte(schema.saleReceipts.saleDate, params.toDate)))
     .orderBy(desc(schema.saleReceipts.paidAt))
     .all();
+  // 카드 차액 영수증(반품 때 카드를 취소하고 다시 결제한 것)은 매출이 아니다 — 결제수단 탭의 카드 승인에만 넣는다
+  const receipts = rangeReceipts.filter((r) => !r.originReceiptId);
 
   const receiptIds = receipts.map((r) => r.receiptId);
+  const paymentReceiptIds = rangeReceipts.map((r) => r.receiptId);
   const ticketIds = receipts.map((r) => r.ticketId);
 
   const allTicketsInRange = db
@@ -91,8 +94,8 @@ export function buildFullSalesAnalytics(
 
   const voidLines = allOrderLinesInRange.filter((l) => l.status === 'VOID');
 
-  const pays = receiptIds.length
-    ? db.select().from(schema.payments).where(inArray(schema.payments.receiptId, receiptIds)).all()
+  const pays = paymentReceiptIds.length
+    ? db.select().from(schema.payments).where(inArray(schema.payments.receiptId, paymentReceiptIds)).all()
     : [];
 
   const refunds = db
@@ -217,9 +220,21 @@ export function buildFullSalesAnalytics(
         cashRow.netAmount -= rf.cashRefundAmount;
       }
     }
-    const nonCash = rf.amount - rf.cashRefundAmount;
+    // 카드 취소 후 재결제: 취소한 카드 전액은 카드 반품, 다시 결제한 금액은 위 결제(카드 승인)에 이미 들어 있다
+    const cardCancel = rf.cardCancelAmount ?? 0;
+    if (cardCancel > 0) {
+      const cardRow = tenderMap.get('CARD');
+      if (cardRow) {
+        cardRow.refundAmount += cardCancel;
+        cardRow.netAmount -= cardCancel;
+      }
+    }
+    const nonCash = rf.amount - rf.cashRefundAmount - (cardCancel - rf.cardReapprovalAmount);
     if (nonCash > 0) {
-      const rPays = pays.filter((p) => p.receiptId === rf.receiptId && p.tenderKind !== 'CASH');
+      // 카드 정보가 있는 반품이면 카드 몫은 위에서 셌으니 남은 몫은 카드 아닌 수단에 붙인다
+      const rPays = pays.filter(
+        (p) => p.receiptId === rf.receiptId && p.tenderKind !== 'CASH' && (rf.cardCancelAmount === null || p.tenderKind !== 'CARD'),
+      );
       const primaryKind = rPays[0]?.tenderKind ?? 'CARD';
       const row = tenderMap.get(primaryKind);
       if (row) {
@@ -371,6 +386,8 @@ export function buildFullSalesAnalytics(
         saleDate: rf.saleDate,
         amount: rf.amount,
         cashRefundAmount: rf.cashRefundAmount,
+        cardCancelAmount: rf.cardCancelAmount ?? 0,
+        cardReapprovalAmount: rf.cardReapprovalAmount,
         reason: rf.reason,
         employeeName: rf.employeeName,
         refundedAt: rf.refundedAt,
