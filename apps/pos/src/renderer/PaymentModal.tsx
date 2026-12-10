@@ -4,6 +4,10 @@ import {
   DEFAULT_MEMBERSHIP_POLICY,
   ID_CARD_BRANDS,
   ID_EDC_BANKS,
+  FREE_SALE_REASON_MAX,
+  QRIS_REF_MAX,
+  QRIS_REF_PATTERN,
+  cleanQrisRef,
   ID_QRIS_MAX_AMOUNT,
   IdPaymentConfigSchema,
   KR_BANKS,
@@ -133,6 +137,11 @@ export function PaymentModal({
     finalTenders: AddedTender[];
     discountAmount: number;
   } | null>(null);
+  // 🔒 받을 돈이 0원인 주문: 사유(1~100자)를 넣고 FREE_SALE 승인(현장 관리자 PIN 또는 원격)을 받아 무료 영수증으로 끝낸다 (2026-12-10 사용자 결정)
+  const [freeReason, setFreeReason] = useState('');
+  const [freeApprovalOpen, setFreeApprovalOpen] = useState(false);
+  // 결제 줄을 넣은 뒤 창을 닫으면 넣은 결제가 사라진다 — 닫기 전에 묻는다 (2026-12-10 사용자 결정, 줄이 없으면 바로 닫는다)
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // 더치페이 분할 도우미
   const [dutchCount, setDutchCount] = useState<number>(2);
@@ -359,7 +368,8 @@ export function PaymentModal({
     if (activeTab === 'CARD') {
       const bank = isKr ? null : (availableIdBanks.find((b) => b.code === idBankCode) ?? null);
       if (!isKr && !bank) return t('pay.err.noEdcBank', lang);
-      const approvalRequired = isKr ? true : (bank?.requireApprovalNo ?? true);
+      // 한국: 결제 설정의 "카드 승인번호 필수"(기본 필수) · 인니: 은행별 설정 — 허브도 같은 규칙
+      const approvalRequired = isKr ? storePayCfg.krVan.requireApprovalNo : (bank?.requireApprovalNo ?? true);
       if (approvalRequired && !approval && !isTestMode) return t('pay.err.approvalRequired', lang);
       // 인니 EDC 승인번호는 4자리 이상 (허브도 같은 규칙으로 막는다)
       if (!isKr && approvalRequired && !isTestMode && (approval ?? '').length < 4) return t('pay.err.approvalShort', lang);
@@ -393,6 +403,8 @@ export function PaymentModal({
       if (!qrisConfirmed && !isTestMode) return t('pay.err.qrisConfirm', lang);
       // 관리자에서 "참조번호 필수"를 켰으면 입금 알림의 참조번호(RRN)가 있어야 한다 (허브도 같은 규칙)
       if (storePayCfg.idPay.qrisRequireRef && !approval && !isTestMode) return t('pay.err.qrisRefRequired', lang);
+      // 참조번호는 영문 · 숫자 12자까지 (원본 POS 와 같다, 허브도 같은 규칙)
+      if (approval && !QRIS_REF_PATTERN.test(approval)) return t('pay.err.qrisRefInvalid', lang, { max: QRIS_REF_MAX });
       return {
         id,
         label: 'QRIS',
@@ -473,7 +485,12 @@ export function PaymentModal({
     await submitCheckoutWithTenders(finalTenders, remoteApprovedBy, discountApprovalId);
   };
 
-  const submitCheckoutWithTenders = async (finalTenders: AddedTender[], approvedByLabel?: string | null, approvalId?: string | null) => {
+  const submitCheckoutWithTenders = async (
+    finalTenders: AddedTender[],
+    approvedByLabel?: string | null,
+    approvalId?: string | null,
+    freeSale?: { reason: string; approvalId: string },
+  ) => {
     // 허브 금액을 아직 못 받았으면 결제하지 않는다 (계산대가 금액을 지어내지 않는다)
     if (!quoteReady) return;
     setSubmitting(true);
@@ -501,6 +518,7 @@ export function PaymentModal({
         discountApprovalId: approvalId ?? null,
         lineIds: payLineIds,
         requestId: requestIdRef.current,
+        freeSale: freeSale ?? null,
       });
       onSuccess(receipt);
     } catch (e) {
@@ -533,8 +551,26 @@ export function PaymentModal({
         { kind: 'CASH', label: t('pay.tab.cashId', lang) },
       ];
 
+  /** 결제 줄이 있으면 버릴지 묻고, 없으면 바로 닫는다 (바깥 누르기 · [주문으로 돌아가기] 같은 길) */
+  const requestClose = () => {
+    if (submitting) return;
+    if (tenders.length > 0) setConfirmDiscard(true);
+    else onClose();
+  };
+
+  /** 0원 주문: 사유를 확인하고 승인 창을 연다 (권한이 있어도 승인을 받는다) */
+  const startFreeSale = () => {
+    setErrorMsg(null);
+    const reason = freeReason.trim();
+    if (reason.length < 1 || reason.length > FREE_SALE_REASON_MAX) {
+      setErrorMsg(t('pay.free.reasonLength', lang, { max: FREE_SALE_REASON_MAX }));
+      return;
+    }
+    setFreeApprovalOpen(true);
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4" {...closeOnBackdrop(() => { if (!submitting) onClose(); })}>
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4" {...closeOnBackdrop(requestClose)}>
       <div className="w-full max-w-5xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden text-slate-100 grid grid-cols-12 max-h-[92vh]">
         {/* 좌측: 금액 정산 요약 · 할인 · 회원 · 복합결제 내역 */}
         <div className="col-span-5 max-h-[92vh] bg-slate-950 p-6 border-r border-slate-800 flex flex-col justify-between overflow-y-auto space-y-4">
@@ -859,7 +895,7 @@ export function PaymentModal({
           <div className="sticky bottom-0 -mx-6 -mb-6 px-6 pb-6 pt-3 bg-slate-950">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-bold"
             >
               {t('pay.backToOrder', lang)}
@@ -1038,7 +1074,7 @@ export function PaymentModal({
                 </p>
                 <div className="grid grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-400 mb-1">{t('pay.approvalNoLabel', lang)}{isTestMode ? '' : ' *'}</label>
+                    <label className="block text-xs font-semibold text-slate-400 mb-1">{t('pay.approvalNoLabel', lang)}{isTestMode || !storePayCfg.krVan.requireApprovalNo ? '' : ' *'}</label>
                     <input type="text" inputMode="numeric" value={manualAuthNo} onChange={(e) => setManualAuthNo(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-mono" />
                   </div>
                   <div>
@@ -1149,7 +1185,15 @@ export function PaymentModal({
                   <label className="block text-xs font-semibold text-slate-400 mb-1">
                     {t(storePayCfg.idPay.qrisRequireRef ? 'pay.qrisRefLabelRequired' : 'pay.qrisRefLabel', lang)}
                   </label>
-                  <input type="text" value={manualAuthNo} onChange={(e) => setManualAuthNo(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-mono" />
+                  {/* 입금 알림의 참조번호(RRN): 영문 · 숫자 12자까지 — 다른 글자는 넣을 때 걸러 낸다 */}
+                  <input
+                    type="text"
+                    value={manualAuthNo}
+                    maxLength={QRIS_REF_MAX}
+                    onChange={(e) => setManualAuthNo(cleanQrisRef(e.target.value))}
+                    placeholder={t('pay.qrisRefPh', lang, { max: QRIS_REF_MAX })}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-mono"
+                  />
                 </div>
               </div>
             )}
@@ -1234,16 +1278,40 @@ export function PaymentModal({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={submitting || bill.total <= 0}
-              onClick={() => void handleFinalizeCheckout()}
-              className="w-full py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold text-base shadow-lg transition"
-            >
-              {submitting
-                ? t('pay.processing', lang)
-                : t('pay.complete', lang, { amount: `${profile.currencySymbol} ${bill.total.toLocaleString()}` })}
-            </button>
+            {quoteReady && bill.total === 0 && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/40 p-3 space-y-2">
+                <div className="text-xs font-bold text-amber-200">{t('pay.free.notice', lang)}</div>
+                <input
+                  type="text"
+                  value={freeReason}
+                  maxLength={FREE_SALE_REASON_MAX}
+                  onChange={(e) => setFreeReason(e.target.value)}
+                  placeholder={t('pay.free.reasonPh', lang, { max: FREE_SALE_REASON_MAX })}
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm"
+                />
+              </div>
+            )}
+            {quoteReady && bill.total === 0 ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={startFreeSale}
+                className="w-full py-4 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-extrabold text-base shadow-lg transition"
+              >
+                {submitting ? t('pay.processing', lang) : t('pay.free.complete', lang)}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={submitting || bill.total <= 0}
+                onClick={() => void handleFinalizeCheckout()}
+                className="w-full py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold text-base shadow-lg transition"
+              >
+                {submitting
+                  ? t('pay.processing', lang)
+                  : t('pay.complete', lang, { amount: `${profile.currencySymbol} ${bill.total.toLocaleString()}` })}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1272,6 +1340,57 @@ export function PaymentModal({
             void submitCheckoutWithTenders(payload.finalTenders, decidedBy, approvalId);
           }}
         />
+      )}
+
+      {freeApprovalOpen && (
+        <RemoteApprovalModal
+          lang={lang}
+          baseLang={baseLang}
+          kind="FREE_SALE"
+          requiredPerm="DISCOUNT"
+          title={t('pay.free.approvalTitle', baseLang)}
+          detail={t('pay.free.approvalDetail', baseLang, {
+            gross: `${profile.currencySymbol}${bill.grossSubtotal.toLocaleString()}`,
+            reason: freeReason.trim(),
+          })}
+          amount={bill.grossSubtotal}
+          currencySymbol={profile.currencySymbol}
+          requestedBy={cashierName}
+          tableLabel={tableLabel ?? tableId}
+          onCancel={() => setFreeApprovalOpen(false)}
+          onApproved={(_decidedBy, approvalId) => {
+            setFreeApprovalOpen(false);
+            void submitCheckoutWithTenders([], null, null, { reason: freeReason.trim(), approvalId });
+          }}
+        />
+      )}
+
+      {confirmDiscard && (
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4 text-slate-100">
+            <div className="text-base font-extrabold">{t('pay.discard.title', lang, { n: tenders.length })}</div>
+            <p className="text-xs text-slate-400 leading-relaxed">{t('pay.discard.body', lang)}</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm"
+              >
+                {t('pay.discard.keep', lang)}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-500/90 text-white font-extrabold text-sm"
+              >
+                {t('pay.discard.leave', lang)}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

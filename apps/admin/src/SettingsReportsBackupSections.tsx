@@ -687,6 +687,19 @@ export function SettingsSection({
                     className="w-full rounded-xl bg-white border border-slate-300 px-3 py-2 text-xs font-bold"
                   />
                 </div>
+                {/* 수기 기록 카드 결제의 승인번호 필수 여부 (기본 필수 — 끄면 빈칸은 비워 저장, 지어내지 않는다) */}
+                <label className="col-span-3 flex items-start gap-2 text-xs font-bold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={krVan.requireApprovalNo}
+                    onChange={(e) => setKrVan((v) => ({ ...v, requireApprovalNo: e.target.checked }))}
+                    className="h-4 w-4 mt-0.5 accent-indigo-600"
+                  />
+                  <span>
+                    {t('set.krRequireApproval', lang)}
+                    <span className="block font-normal text-slate-500">{t('set.krRequireApprovalHint', lang)}</span>
+                  </span>
+                </label>
               </div>
             </div>
           )}

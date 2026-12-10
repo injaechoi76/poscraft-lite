@@ -252,6 +252,17 @@ const CheckoutSchema = z.object({
   lineIds: z.array(z.string().min(1)).max(200).nullable().optional(),
   /** 결제창이 한 번 정해 보내는 요청 번호 — 같은 번호가 다시 오면(두 번 눌림 · 응답을 못 받고 재시도) 새로 결제하지 않고 첫 영수증을 돌려준다 */
   requestId: z.string().min(8).max(80).optional(),
+  /**
+   * 🔒 받을 돈이 0원인 주문의 무료 영수증 (2026-12-10 사용자 결정 — 원본 POS BUG-0052): 사유와 FREE_SALE 승인 건.
+   * 사유 길이(1~100자)는 도메인이 확인한다. 권한이 있는 사원도 승인 건을 받아야 한다.
+   */
+  freeSale: z
+    .object({
+      reason: z.string().max(200),
+      approvalId: z.string().min(1),
+    })
+    .nullable()
+    .optional(),
 });
 
 const RefundSchema = z.object({
@@ -266,6 +277,8 @@ const RefundSchema = z.object({
     .array(z.object({ approvalNo: z.string().max(40).nullable().optional(), maskedCardNo: z.string().max(40).nullable().optional() }))
     .max(20)
     .optional(),
+  /** 반품 창이 한 번 정해 보내는 요청 번호 — 같은 번호가 다시 오면(두 번 눌림 · 응답을 못 받고 재시도) 새로 반품하지 않고 첫 결과를 돌려준다 */
+  requestId: z.string().min(8).max(80).optional(),
 });
 
 const CategoryUpsertSchema = z.object({
@@ -2479,7 +2492,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
   const TABLE_MOVE_NOTICE_MS = 10_000;
 
   app.post('/api/checkout', async (req) => {
-    const { discountApprovalId, requestId, ...body } = CheckoutSchema.parse(req.body);
+    const { discountApprovalId, requestId, freeSale, ...body } = CheckoutSchema.parse(req.body);
     // 테이블오더도 쓰는 라우트라 세션 없이 받되, 세션 없는 기기는 카드·QR·간편결제로 정가 결제만 할 수 있다
     const staff = staffOrSessionless(req);
     if (!staff && domain.getSettings().paymentTestMode === 'OFF') {
@@ -2495,12 +2508,20 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     const wantsDiscount = (body.orderDiscount?.value ?? 0) > 0 || draftLines.some((l) => (l.lineDiscount ?? 0) > 0);
     if (
       !staff &&
-      (wantsDiscount || draftLines.some((l) => l.isComplimentary) || body.memberId || body.tenders.some((t) => !SESSIONLESS_TENDERS.has(t.tenderKind)))
+      (wantsDiscount ||
+        draftLines.some((l) => l.isComplimentary) ||
+        body.memberId ||
+        freeSale ||
+        body.tenders.some((t) => !SESSIONLESS_TENDERS.has(t.tenderKind)))
     ) {
       throw sessionlessNotAllowed();
     }
     const complimentaryUses = staff ? authorizeComplimentaryLines(staff, draftLines) : [];
-    const discountUse = staff && wantsDiscount ? staffAuth.authorize(staff, 'DISCOUNT', discountApprovalId) : null;
+    // 🔒 0원 무료 영수증: 권한이 있어도 FREE_SALE 승인 건이 있어야 한다. 승인자는 할인 권한이 있는 사람이라
+    // 이 승인 건이 그 주문의 할인 승인도 겸한다(같은 결제에 승인 창을 두 번 띄우지 않는다)
+    const freeUse = staff && freeSale ? staffAuth.authorize(staff, 'FREE_SALE', freeSale.approvalId, undefined, { always: true }) : null;
+    const freeApproval = freeUse && freeSale ? approvalQueue.get(freeSale.approvalId) : undefined;
+    const discountUse = staff && wantsDiscount && !freeUse ? staffAuth.authorize(staff, 'DISCOUNT', discountApprovalId) : null;
     // 영수증의 계산원 이름은 로그인한 사원이고, 할인을 승인받았으면 승인자를 함께 남긴다
     const discountApproval = discountApprovalId ? approvalQueue.get(discountApprovalId) : undefined;
     const approvedDiscountLabel =
@@ -2514,11 +2535,16 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
         draftLines: body.draftLines?.map(withoutApprovalId),
         cashierName: staff ? `${staff.name}${approvedDiscountLabel}` : body.cashierName,
         requestId,
+        freeSale: freeSale && freeApproval ? { reason: freeSale.reason, approvedBy: freeApproval.decidedBy ?? '' } : null,
       });
       discountUse?.assertWithin(detail.receipt.discountTotal);
+      // 🔒 FREE_SALE 승인도 "금액 이내"(CLAUDE.md 9절): 기준은 주문 금액(grossSubtotal — 무상 증정 줄은 0) — 할인 · 0원으로 사라지는 돈 전부를 덮는다.
+      // 할인액(discountTotal)보다 엄격하고, 계산대가 승인을 요청할 때 싣는 금액도 같은 grossSubtotal 이라 화면 흐름은 그대로다.
+      // 넘으면 예외로 영수증 저장 전체를 되돌리고 승인 건은 소비하지 않는다
+      freeUse?.assertWithin(detail.receipt.grossSubtotal);
       return detail;
     })();
-    [...complimentaryUses, discountUse].forEach((use) => use?.consume());
+    [...complimentaryUses, discountUse, freeUse].forEach((use) => use?.consume());
     broadcast({ type: 'sale.completed', payload: { receiptId: receiptDetail.receipt.receiptId } });
 
     // 주문 전송을 거치지 않고 여기서 처음 주방에 가는 품목(장바구니에서 바로 결제 · 보류 결제)의 주방 전표
@@ -2638,6 +2664,12 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     const { receiptId } = req.params as { receiptId: string };
     const body = RefundSchema.parse(req.body);
     const staff = staffAuth.staffOf(req);
+    // 같은 요청 번호의 반품은 이미 끝났다 — 승인 건(이미 썼다)을 다시 보지 않고 첫 결과를 돌려준다.
+    // 이 아래는 응답까지 기다림(await) 없이 한 번에 돈다 — 같은 번호 둘이 동시에 와도 뒤의 것은 여기서 첫 반품을 본다
+    const replay = body.requestId ? domain.findRefundReplay(body.requestId, receiptId) : null;
+    if (replay) return replay;
+    // 돌려줄 것이 없는 영수증(0원 무료 영수증 · 전액 반품)은 승인 건을 보기 전에 거절한다 — 쓸모없는 반품 승인 요청이 생기지 않게
+    domain.assertRefundable(receiptId);
     const approvalUse = staffAuth.authorize(staff, 'REFUND', body.approvalId);
     const refundedBefore = domain.getReceiptDetail(receiptId)?.receipt.refundedAmount ?? 0;
     // 실제 반품 금액이 승인 금액을 넘으면 예외로 반품 전체를 되돌린다
@@ -2648,12 +2680,28 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
         selectedQtyByLine: body.selectedQtyByLine,
         employeeName: staff.name,
         reapprovals: body.reapprovals,
+        requestId: body.requestId ?? null,
       });
       approvalUse?.assertWithin(updated.receipt.refundedAmount - refundedBefore);
       return updated;
     })();
     approvalUse?.consume();
     broadcast({ type: 'sale.refunded', payload: { receiptId } });
+    return res;
+  });
+
+  // 한국 현금영수증 사후 기록: 결제 뒤 단말기에서 발급한 현금영수증의 구분 + 승인번호를 그 현금 결제 행에만 남긴다 (2026-12-10)
+  app.post('/api/receipts/:receiptId/payments/:paymentId/cash-receipt', async (req) => {
+    const { receiptId, paymentId } = req.params as { receiptId: string; paymentId: string };
+    const body = z
+      .object({
+        cashReceiptType: z.enum(['INCOME', 'EXPENSE']),
+        cashReceiptNo: z.string().max(40),
+      })
+      .parse(req.body);
+    const staff = staffAuth.staffOf(req);
+    const res = domain.recordCashReceipt({ receiptId, paymentId, cashReceiptType: body.cashReceiptType, cashReceiptNo: body.cashReceiptNo, actorName: staff.name });
+    broadcast({ type: 'sale.updated', payload: { receiptId } });
     return res;
   });
 

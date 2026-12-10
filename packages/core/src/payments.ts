@@ -53,6 +53,11 @@ export const KR_VAN_PROVIDERS: readonly KrVanProviderDef[] = [
 /** 한국 VAN 단말기 세부 설정 옵션 스키마 */
 export const KrVanConfigSchema = z.object({
   provider: z.string().default('KR_MANUAL'),
+  /**
+   * 수기 기록 카드 결제에 단말기 전표의 승인번호를 꼭 넣어야 하는가 (기본 필수 — 원본 POS VAN 수기 기록의 require_approval_no).
+   * 끄면 빈칸은 null 로 저장한다(지어내지 않는다). 인니 EDC 의 은행별 requireApprovalNo 와 같은 뜻.
+   */
+  requireApprovalNo: z.boolean().default(true),
   connectionType: z.enum(['AGENT_HTTP_WS', 'AGENT_TCP', 'CAT_LAN', 'CAT_SERIAL', 'DLL_BRIDGE', 'MANUAL']).default('MANUAL'),
   tid: z.string().default(''),
   bizNo: z.string().default(''),
@@ -404,6 +409,14 @@ export type IdEdcBankGroup = (typeof ID_EDC_BANKS)[number]['group'];
 
 export const ID_QRIS_MAX_AMOUNT = 10_000_000;
 
+/** QRIS 수기 확인의 참조번호(RRN): 영문 · 숫자 12자까지 (원본 POS 와 같다 — 계산대 입력과 허브 검사가 같이 쓴다) */
+export const QRIS_REF_MAX = 12;
+export const QRIS_REF_PATTERN = /^[A-Za-z0-9]{1,12}$/;
+/** 입력 칸에서 영문 · 숫자만 남기고 12자로 자른다 */
+export function cleanQrisRef(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9]/g, '').slice(0, QRIS_REF_MAX);
+}
+
 export const ID_QRIS_PROVIDERS = [
   { code: 'MIDTRANS', name: 'Midtrans (GoPay / ShopeePay)', kind: 'API' as const },
   { code: 'XENDIT', name: 'Xendit QRIS', kind: 'API' as const },
@@ -511,6 +524,12 @@ export const PAYMENT_READY = {
   idQrisProvider: ['QRIS_MANUAL'] as readonly string[],
   krTableOrderPrepaid: ['OFF'] as readonly string[],
 } as const;
+
+/**
+ * 🔒 받을 돈이 0원인 주문의 무료 영수증 사유 길이 (2026-12-10 사용자 결정 — 원본 POS BUG-0052 와 같은 1~100자).
+ * 계산대 화면과 허브가 같은 값을 쓴다. 결제 행(현금 · 카드 등)은 만들지 않는다.
+ */
+export const FREE_SALE_REASON_MAX = 100;
 
 /** 카드 끝 4자리로 영수증에 남길 가린 번호 (전체 카드번호는 받지도 저장하지도 않는다) */
 export function maskedCardFromLast4(last4: string, brand?: string | null): string | null {

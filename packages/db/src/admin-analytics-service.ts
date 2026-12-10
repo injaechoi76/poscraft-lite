@@ -133,9 +133,10 @@ export function buildFullSalesAnalytics(
   const discountTotal = receipts.reduce((acc, r) => acc + r.discountTotal, 0);
   const serviceChargeGross = receipts.reduce((acc, r) => acc + r.serviceCharge, 0);
   const taxGross = receipts.reduce((acc, r) => acc + r.taxAmount, 0);
-  const refundRatio = grossSales > 0 ? refundTotal / grossSales : 0;
-  const taxNet = Math.max(0, Math.round(taxGross * (1 - refundRatio)));
-  const serviceChargeNet = Math.max(0, Math.round(serviceChargeGross * (1 - refundRatio)));
+  // A2 (2026-12-10 사용자 결정 "세금 몫만 다시 계산" · "반품한 달"): 합계 비율로 깎지 않고, 반품마다 저장한 세금 · 봉사료 몫을
+  // 반품한 날(refund_records.sale_date — 이 기간의 반품)에서 뺀다. 판매가 없는 기간에 앞 기간 판매의 반품만 있으면 음수일 수 있다
+  const taxNet = taxGross - refunds.reduce((acc, r) => acc + (r.taxAmount ?? 0), 0);
+  const serviceChargeNet = serviceChargeGross - refunds.reduce((acc, r) => acc + (r.serviceCharge ?? 0), 0);
   const complimentaryAmount = paidLines
     .filter((l) => l.complimentaryYn)
     .reduce((acc, l) => acc + (l.unitPrice + l.optionExtraPrice) * l.qty, 0);
@@ -427,9 +428,8 @@ export function buildFullSalesAnalytics(
     }
   >();
 
-  for (const r of receipts) {
-    const ym = r.saleDate.slice(0, 6);
-    const m = monthlyTaxMap.get(ym) ?? {
+  const monthRow = (ym: string) =>
+    monthlyTaxMap.get(ym) ?? {
       yearMonth: ym,
       receiptCount: 0,
       taxableSupply: 0,
@@ -444,16 +444,32 @@ export function buildFullSalesAnalytics(
       cashReceiptAmount: 0,
       cardEasyPayAmount: 0,
     };
-    const rRatio = r.totalAmount > 0 ? (r.totalAmount - r.refundedAmount) / r.totalAmount : 1;
+  // 판매는 판매한 달에 그대로 넣는다
+  for (const r of receipts) {
+    const ym = r.saleDate.slice(0, 6);
+    const m = monthRow(ym);
     m.receiptCount += 1;
-    m.taxableSupply += Math.round(r.taxableSupply * rRatio);
-    m.taxFreeAmount += Math.round(r.taxFreeAmount * rRatio);
-    m.serviceCharge += Math.round(r.serviceCharge * rRatio);
-    m.taxAmount += Math.round(r.taxAmount * rRatio);
-    m.roundingDelta += Math.round(r.roundingDelta * rRatio);
+    m.taxableSupply += r.taxableSupply;
+    m.taxFreeAmount += r.taxFreeAmount;
+    m.serviceCharge += r.serviceCharge;
+    m.taxAmount += r.taxAmount;
+    m.roundingDelta += r.roundingDelta;
     m.totalAmount += r.totalAmount;
-    m.refundedAmount += r.refundedAmount;
-    m.netAmount += r.totalAmount - r.refundedAmount;
+    m.netAmount += r.totalAmount;
+    monthlyTaxMap.set(ym, m);
+  }
+  // A2 (2026-12-10 사용자 결정 "반품한 달 (원본과 같게)"): 반품은 반품한 날(sale_date)의 달에서 빼고, 금액은 반품 기록에 저장한 몫
+  // (판매 때 규칙으로 다시 계산 · 마지막 반품은 남은 몫) — 합계 비율로 깎지 않는다. 같은 영수증 반품의 칸별 합 = 원 판매
+  for (const rf of refunds) {
+    const ym = rf.saleDate.slice(0, 6);
+    const m = monthRow(ym);
+    m.taxableSupply -= rf.taxableSupply ?? 0;
+    m.taxFreeAmount -= rf.taxFreeAmount ?? 0;
+    m.serviceCharge -= rf.serviceCharge ?? 0;
+    m.taxAmount -= rf.taxAmount ?? 0;
+    m.roundingDelta -= rf.roundingDelta ?? 0;
+    m.refundedAmount += rf.amount;
+    m.netAmount -= rf.amount;
     monthlyTaxMap.set(ym, m);
   }
 

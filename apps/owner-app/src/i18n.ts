@@ -434,6 +434,7 @@ export const OWNER_DICT = {
     ja: '割引依頼',
   },
   'appr.kind.COMPLIMENTARY': { ko: '무료제공', en: 'Complimentary', id: 'Gratis', zh: '免费赠送', ja: '無料提供' },
+  'appr.kind.FREE_SALE': { ko: '0원 무료 영수증', en: 'Free receipt (zero total)', id: 'Struk gratis (total Rp 0)', zh: '0 元免费小票', ja: '0円無料レシート' },
   'appr.kind.REFUND': {
     ko: '반품·환불',
     en: 'Return / refund',

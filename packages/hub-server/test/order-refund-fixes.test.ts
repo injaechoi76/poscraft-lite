@@ -120,7 +120,7 @@ describe('시뮬레이션에서 찾은 버그 — 주문 삭제 · 주방 표 �
     ]);
   });
 
-  it('전부 무상 증정이라 받을 돈이 0원인 주문은 결제 수단 없이 결제로 끝낼 수 있다', async () => {
+  it('전부 무상 증정이라 받을 돈이 0원인 주문은 결제 수단 없이 끝내되, 🔒 승인 + 사유를 받아 무료 영수증으로 (2026-12-10)', async () => {
     const order = await call<{ ticket: { ticketId: string } }>(
       'POST',
       '/api/orders/submit',
@@ -128,7 +128,18 @@ describe('시뮬레이션에서 찾은 버그 — 주문 삭제 · 주방 표 �
       owner,
     );
     const ticketId = order.data.ticket.ticketId;
-    const paid = await call<ReceiptDetail>('POST', '/api/checkout', { ticketId, serviceType: 'DINE_IN', tenders: [] }, owner);
+    // 승인 · 사유 없는 0원 영수증은 거절한다
+    expect((await call('POST', '/api/checkout', { ticketId, serviceType: 'DINE_IN', tenders: [] }, owner)).status).toBe(400);
+    // 승인 금액은 계산대 결제창과 같게 주문 금액(grossSubtotal — 무상 증정 줄은 0)
+    const gross = (await call<{ bill: { grossSubtotal: number } }>('POST', `/api/orders/${ticketId}/quote`, {}, owner)).data.bill.grossSubtotal;
+    const req = await call<{ approvalId: string }>('POST', '/api/approvals/request', { kind: 'FREE_SALE', title: '무료 영수증', amount: gross }, owner);
+    expect((await call('POST', `/api/approvals/${req.data.approvalId}/decide`, { decision: 'APPROVED', approver: { empNo: '0001', pin: '000000' } })).status).toBe(200);
+    const paid = await call<ReceiptDetail>(
+      'POST',
+      '/api/checkout',
+      { ticketId, serviceType: 'DINE_IN', tenders: [], freeSale: { reason: '서비스', approvalId: req.data.approvalId } },
+      owner,
+    );
     expect(paid.status).toBe(200);
     expect(paid.data.receipt.totalAmount).toBe(0);
     expect(paid.data.payments).toEqual([]);

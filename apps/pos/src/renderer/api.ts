@@ -228,6 +228,9 @@ export interface ReceiptDto {
   paidAt: string;
   /** 카드 차액 영수증이면 원 영수증 (반품 때 카드를 취소하고 다시 결제한 것) */
   originReceiptId?: string | null;
+  /** 🔒 0원 무료 영수증의 사유 · 승인자 */
+  freeSaleReason?: string | null;
+  freeSaleApprovedBy?: string | null;
 }
 
 export interface PaymentDto {
@@ -1130,6 +1133,8 @@ export const posApi = {
     discountApprovalId?: string | null;
     /** 골라서 먼저 결제: 이 품목만 결제한다 */
     lineIds?: string[] | null;
+    /** 🔒 받을 돈이 0원인 주문: 사유 1~100자 + FREE_SALE 승인 건 (권한이 있어도 승인 건이 필요하다) */
+    freeSale?: { reason: string; approvalId: string } | null;
   }): Promise<ReceiptDetailDto> {
     if (isHubOnline) {
       return hubFetch<ReceiptDetailDto>('/api/checkout', {
@@ -1260,6 +1265,21 @@ export const posApi = {
     return found;
   },
 
+  /** 한국 현금영수증 사후 기록 — 단말기에서 발급한 구분 + 승인번호를 그 현금 결제 행에만 남긴다 (번호를 만들지 않는다) */
+  async recordCashReceipt(receiptId: string, paymentId: string, cashReceiptType: 'INCOME' | 'EXPENSE', cashReceiptNo: string): Promise<ReceiptDetailDto> {
+    if (isHubOnline) {
+      return hubFetch<ReceiptDetailDto>(`/api/receipts/${receiptId}/payments/${paymentId}/cash-receipt`, {
+        method: 'POST',
+        body: JSON.stringify({ cashReceiptType, cashReceiptNo }),
+      });
+    }
+    // 허브 없는 미리보기: 화면 확인용으로만 그 결제 행에 적는다
+    const found = previewState.receipts.find((r) => r.receipt.receiptId === receiptId);
+    if (!found) throw new Error(t('api.receiptNotFound', currentUiLang));
+    found.payments = found.payments.map((p) => (p.paymentId === paymentId ? { ...p, cashReceiptNo: cashReceiptNo.trim(), cashReceiptType } : p));
+    return found;
+  },
+
   async refundReceipt(
     receiptId: string,
     reason: string,
@@ -1268,11 +1288,13 @@ export const posApi = {
     approvalId?: string | null,
     /** 카드를 취소하고 다시 결제한 승인번호 (planRefundTenders 의 reapprovals 순서) */
     reapprovals?: { approvalNo?: string | null }[],
+    /** 반품 창이 한 번 정한 요청 번호 — 같은 번호가 다시 가면 허브가 새로 반품하지 않고 첫 결과를 돌려준다 */
+    requestId?: string,
   ): Promise<ReceiptDetailDto> {
     if (isHubOnline) {
       return hubFetch<ReceiptDetailDto>(`/api/receipts/${receiptId}/refund`, {
         method: 'POST',
-        body: JSON.stringify({ reason, selectedQtyByLine, approvalId, reapprovals }),
+        body: JSON.stringify({ reason, selectedQtyByLine, approvalId, reapprovals, requestId }),
       });
     }
     const found = previewState.receipts.find((r) => r.receipt.receiptId === receiptId);

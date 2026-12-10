@@ -4,6 +4,9 @@ import {
   ID_QRIS_MAX_AMOUNT,
   IdPaymentConfigSchema,
   KrStorePaymentOptionsSchema,
+  KrVanConfigSchema,
+  QRIS_REF_MAX,
+  QRIS_REF_PATTERN,
   assertNoPanLeak,
   calculateBill,
   calculatePaperVoucherChange,
@@ -12,10 +15,17 @@ import {
   isPickupTargetOrder,
   makePosTxnId,
   nextCallNumber,
+  FREE_SALE_REASON_MAX,
   planRefundTenders,
   refundPointShare,
   quotePartialRefund,
   resolveIdEdcBanks,
+  makeSaleTaxSnapshot,
+  parseSaleTaxSnapshot,
+  ratioRefundTaxParts,
+  refundTaxParts,
+  type RefundTaxParts,
+  type SaleTaxSnapshot,
   type BillBreakdown,
   type ClientDeviceKind,
   type KdsRole,
@@ -90,6 +100,11 @@ export interface CheckoutInput {
   lineIds?: string[] | null;
   /** 결제 요청 번호 (영수증에 남긴다 — findReceiptByRequestId) */
   requestId?: string | null;
+  /**
+   * 🔒 받을 돈이 0원인 주문의 무료 영수증 (2026-12-10 사용자 결정 — 원본 POS BUG-0052): 사유 1~100자와 승인자.
+   * 승인 건 검사는 허브가 한다(권한이 있어도 늘 승인 건). 0원인데 이것이 없으면, 받을 돈이 있는데 이것이 있으면 거절한다.
+   */
+  freeSale?: { reason: string; approvedBy: string } | null;
 }
 
 export interface TicketWithBillView {
@@ -191,6 +206,7 @@ export class StoreDomainService {
     return {
       country: s.country,
       krOpts: KrStorePaymentOptionsSchema.parse(raw.krOpts ?? {}),
+      krVan: KrVanConfigSchema.parse(raw.krVan ?? {}),
       idPay: IdPaymentConfigSchema.parse(raw.idPay ?? {}),
     };
   }
@@ -201,12 +217,15 @@ export class StoreDomainService {
    * 프로그램이 대신 번호를 만들지 않는다.
    */
   private assertSlipNumbers(tenders: TenderPaymentInput[], country: string) {
-    const idPay = country === 'ID' ? this.parseStorePayRuntime().idPay : null;
+    const runtime = this.parseStorePayRuntime();
+    const idPay = country === 'ID' ? runtime.idPay : null;
     const idBanks = idPay ? resolveIdEdcBanks(idPay) : [];
     for (const td of tenders) {
       if (td.tenderKind === 'CARD') {
         const approval = td.approvalNo?.trim() ?? '';
-        const required = country === 'ID' ? (idBanks.find((b) => b.code === td.acquirerCode)?.requireApprovalNo ?? true) : true;
+        // 한국은 결제 설정의 "카드 승인번호 필수"(기본 필수), 인도네시아는 은행별 설정
+        const required =
+          country === 'ID' ? (idBanks.find((b) => b.code === td.acquirerCode)?.requireApprovalNo ?? true) : runtime.krVan.requireApprovalNo;
         if (required && !approval) throw new LocalizedError('db.approvalNoRequired', undefined, { prefix: 'APPROVAL_NO_REQUIRED' });
         // 인니 EDC 승인번호는 4자리 이상 (원본 POS 수기 EDC 입력과 같은 규칙)
         if (country === 'ID' && required && approval.length < 4) {
@@ -216,6 +235,10 @@ export class StoreDomainService {
       // 수기 확인 QRIS: 관리자에서 "참조번호 필수"를 켰으면 입금 알림의 참조번호(RRN)가 있어야 한다
       if (idPay?.qrisRequireRef && td.tenderKind === 'QR' && !td.approvalNo?.trim()) {
         throw new LocalizedError('db.qrisRefRequired', undefined, { prefix: 'QRIS_REF_REQUIRED' });
+      }
+      // 수기 확인 QRIS 참조번호는 영문 · 숫자 12자까지 (원본 POS 와 같다, 계산대 입력 칸도 같은 규칙)
+      if (idPay && td.tenderKind === 'QR' && td.approvalNo?.trim() && !QRIS_REF_PATTERN.test(td.approvalNo.trim())) {
+        throw new LocalizedError('db.qrisRefInvalid', { max: QRIS_REF_MAX }, { prefix: 'QRIS_REF_INVALID' });
       }
       if (country === 'KR' && td.tenderKind === 'CASH' && td.cashReceiptType && !td.cashReceiptNo?.trim()) {
         throw new LocalizedError('db.cashReceiptNoRequired', undefined, { prefix: 'CASH_RECEIPT_NO_REQUIRED' });
@@ -1282,6 +1305,18 @@ export class StoreDomainService {
         paidSum += amt;
       }
 
+      // 🔒 0원 주문은 승인 + 사유가 있어야 무료 영수증으로 끝난다 (결제 행은 만들지 않는다 — 가짜 현금 · 카드 결제 금지)
+      const freeReason = input.freeSale?.reason.trim() ?? '';
+      if (bill.total === 0) {
+        if (!input.freeSale || !input.freeSale.approvedBy.trim()) {
+          throw new LocalizedError('db.freeSaleApprovalRequired', undefined, { code: 'FREE_SALE_APPROVAL_REQUIRED', status: 400 });
+        }
+        if (freeReason.length < 1 || freeReason.length > FREE_SALE_REASON_MAX) {
+          throw new LocalizedError('db.freeSaleReasonLength', { max: FREE_SALE_REASON_MAX }, { code: 'FREE_SALE_REASON_INVALID', status: 400 });
+        }
+      } else if (input.freeSale) {
+        throw new LocalizedError('db.freeSaleNotZero', undefined, { code: 'FREE_SALE_NOT_ZERO', status: 400 });
+      }
       if (input.tenders.length === 0 && bill.total > 0) {
         throw new LocalizedError('db.needTender');
       }
@@ -1494,8 +1529,23 @@ export class StoreDomainService {
           isTest,
           paidAt,
           requestId: input.requestId ?? null,
+          // A2: 판매 때 세금 규칙 — 반품 세금은 이 규칙으로 다시 계산한다 (나중에 세율 · 봉사료가 바뀌어도)
+          taxSnapshotJson: JSON.stringify(this.currentSaleTaxSnapshot()),
+          freeSaleReason: bill.total === 0 ? freeReason : null,
+          freeSaleApprovedBy: bill.total === 0 ? (input.freeSale?.approvedBy.trim() ?? null) : null,
         })
         .run();
+
+      if (bill.total === 0) {
+        this.recordAudit({
+          category: 'POS',
+          actionCode: 'FREE_SALE',
+          actorName: input.cashierName ?? 'Admin',
+          source: 'POS',
+          targetId: receiptId,
+          summary: this.dataText('audit.freeSale', { no: receiptNo, reason: freeReason, by: input.freeSale?.approvedBy.trim() ?? '' }),
+        });
+      }
 
       for (const td of input.tenders) {
         const posTxnId = makePosTxnId({
@@ -1606,6 +1656,123 @@ export class StoreDomainService {
     return row ? this.getReceiptDetail(row.receiptId) : null;
   }
 
+  /**
+   * 같은 요청 번호로 이미 저장한 반품이 있으면 그 영수증의 지금 상태를 돌려준다(새로 반품하지 않는다).
+   * 다른 영수증에 쓴 번호면 409 — 계산대가 번호를 잘못 섞은 것이다.
+   */
+  findRefundReplay(requestId: string, receiptId: string) {
+    const row = this.db
+      .select({ receiptId: schema.refundRecords.receiptId })
+      .from(schema.refundRecords)
+      .where(eq(schema.refundRecords.requestId, requestId))
+      .get();
+    if (!row) return null;
+    if (row.receiptId !== receiptId) {
+      throw new LocalizedError('db.refundRequestIdReused', undefined, { code: 'REFUND_REQUEST_ID_REUSED', status: 409 });
+    }
+    return this.getReceiptDetail(row.receiptId);
+  }
+
+  /** 지금 매장 세금 규칙의 스냅샷 (영수증에 남긴다 — 반품 세금은 이 규칙으로 다시 계산한다) */
+  private currentSaleTaxSnapshot(): SaleTaxSnapshot {
+    const { krOpts } = this.parseStorePayRuntime();
+    return makeSaleTaxSnapshot(this.getActiveTaxPreset(), {
+      krVatRoundingMode: krOpts.vatRoundingMode,
+      takeoutServiceCharge: this.getSettings().takeoutServiceCharge,
+    });
+  }
+
+  /**
+   * 반품 한 건의 세금 몫 (A2 — 원본 POS R-153 · BUG-0168/0169 규칙):
+   * - 영수증 스냅샷이 있으면 그 규칙으로, 스냅샷이 이상하면 지금 매장 프리셋으로(경고 로그) 반품 줄 실금액에 판매와 같은 계산을 다시 한다.
+   * - 스냅샷이 없는 예전 영수증은 지금까지처럼 누적 금액 비율.
+   * - 마지막 반품은 남은 몫 전부 — 같은 영수증 반품의 칸별 합 = 원 판매.
+   */
+  private refundTaxPartsFor(
+    receipt: typeof schema.saleReceipts.$inferSelect,
+    lines: (typeof schema.orderLines.$inferSelect)[],
+    qtyMap: Record<string, number>,
+    priorRefunds: (typeof schema.refundRecords.$inferSelect)[],
+    refundAmount: number,
+  ): RefundTaxParts {
+    const prior: RefundTaxParts = { taxAmount: 0, serviceCharge: 0, taxableSupply: 0, taxFreeAmount: 0, roundingDelta: 0 };
+    for (const r of priorRefunds) {
+      prior.taxAmount += r.taxAmount ?? 0;
+      prior.serviceCharge += r.serviceCharge ?? 0;
+      prior.taxableSupply += r.taxableSupply ?? 0;
+      prior.taxFreeAmount += r.taxFreeAmount ?? 0;
+      prior.roundingDelta += r.roundingDelta ?? 0;
+    }
+    const base = { receipt: { ...receipt }, prior, priorAmount: receipt.refundedAmount, refundAmount };
+    if (!receipt.taxSnapshotJson) return ratioRefundTaxParts(base);
+    let snapshot = parseSaleTaxSnapshot(receipt.taxSnapshotJson);
+    if (!snapshot) {
+      console.warn(`[refund-tax] 영수증 ${receipt.receiptId} 의 세금 스냅샷이 이상해 지금 매장 세금 프리셋으로 계산합니다`);
+      snapshot = this.currentSaleTaxSnapshot();
+    }
+    return refundTaxParts({
+      ...base,
+      snapshot,
+      serviceType: receipt.serviceType as OrderServiceType,
+      lines: lines
+        .map((l) => ({ l, add: Math.max(0, Math.min(l.qty - l.refundedQty, Math.trunc(qtyMap[l.lineId] ?? 0))) }))
+        .filter((x) => x.add > 0 && x.l.qty > 0)
+        .map(({ l, add }) => ({
+          // quotePartialRefund 와 같은 몫: 줄 실금액(전체 할인 배분 뒤) × 반품 수량 / 원수량 (내림)
+          net: Math.floor((l.lineNetAmount * add) / l.qty),
+          taxCategory: l.taxCategory as ProductTaxCategory,
+          takeout: l.takeoutYn,
+        })),
+    });
+  }
+
+  /**
+   * 돌려줄 금액이 남아 있는 영수증인가 — 0원(무료) 영수증 · 전액 반품된 영수증은 409 `REFUND_NOTHING_LEFT` (원본 POS 도 0원 영수증은 반품 버튼을 끈다).
+   * 허브는 승인 건을 보기 전에 이것부터 본다 — 반품할 것이 없는데 승인 요청을 만들지 않게.
+   */
+  assertRefundable(receiptId: string) {
+    const receipt = this.db.select().from(schema.saleReceipts).where(eq(schema.saleReceipts.receiptId, receiptId)).get();
+    if (!receipt) throw new LocalizedError('db.receiptNotFound');
+    if (receipt.totalAmount - receipt.refundedAmount <= 0) {
+      throw new LocalizedError(receipt.totalAmount <= 0 ? 'db.refundZeroReceipt' : 'db.receiptFullyRefunded', undefined, { code: 'REFUND_NOTHING_LEFT', status: 409 });
+    }
+  }
+
+  /**
+   * 한국 현금영수증 사후 기록 (2026-12-10 사용자 결정 — 원본 POS 수기 매장의 사후발행과 같다):
+   * 손님이 결제 뒤 현금영수증을 요청하면 직원이 단말기(또는 홈택스)에서 발급하고, 그 구분 + 승인번호를 그 현금 결제 행에만 남긴다.
+   * 🔒 번호를 지어내지 않는다 — 실매장 모드에서 비면 거절하고, 결제 시험 모드만 비었을 때 T 로 시작하는 시험 값을 쓴다.
+   */
+  recordCashReceipt(input: { receiptId: string; paymentId: string; cashReceiptType: 'INCOME' | 'EXPENSE'; cashReceiptNo: string; actorName?: string }) {
+    const s = this.getSettings();
+    if (s.country !== 'KR') throw new LocalizedError('db.cashReceiptKrOnly', undefined, { code: 'CASH_RECEIPT_KR_ONLY', status: 400 });
+    const pay = this.db.select().from(schema.payments).where(eq(schema.payments.paymentId, input.paymentId)).get();
+    if (!pay || pay.receiptId !== input.receiptId) throw new LocalizedError('db.paymentNotFound', undefined, { code: 'NOT_FOUND', status: 404 });
+    if (pay.tenderKind !== 'CASH') throw new LocalizedError('db.cashReceiptCashOnly', undefined, { code: 'CASH_RECEIPT_CASH_ONLY', status: 400 });
+    if (pay.cashReceiptNo) throw new LocalizedError('db.cashReceiptAlready', undefined, { code: 'CASH_RECEIPT_ALREADY', status: 409 });
+    const receipt = this.db.select().from(schema.saleReceipts).where(eq(schema.saleReceipts.receiptId, input.receiptId)).get();
+    if (!receipt || receipt.status === 'REFUNDED') throw new LocalizedError('db.cashReceiptRefunded', undefined, { code: 'CASH_RECEIPT_REFUNDED', status: 409 });
+    const isTest = s.paymentTestMode !== 'OFF';
+    const no = input.cashReceiptNo.trim() || (isTest ? 'T-CR-0001' : '');
+    if (!no) throw new LocalizedError('db.cashReceiptNoRequired', undefined, { code: 'CASH_RECEIPT_NO_REQUIRED', status: 400 });
+    this.opened.sqlite.transaction(() => {
+      this.db
+        .update(schema.payments)
+        .set({ cashReceiptNo: no, cashReceiptType: input.cashReceiptType })
+        .where(eq(schema.payments.paymentId, pay.paymentId))
+        .run();
+      this.recordAudit({
+        category: 'POS',
+        actionCode: 'CASH_RECEIPT_RECORD',
+        actorName: input.actorName ?? 'Admin',
+        source: 'POS',
+        targetId: receipt.receiptId,
+        summary: this.dataText('audit.cashReceiptRecord', { no: receipt.receiptNo, type: input.cashReceiptType, approval: no, amount: pay.amount.toLocaleString() }),
+      });
+    })();
+    return this.getReceiptDetail(receipt.receiptId)!;
+  }
+
   getReceiptDetail(receiptId: string) {
     const receipt = this.db
       .select()
@@ -1670,14 +1837,17 @@ export class StoreDomainService {
     employeeName?: string;
     /** 카드를 취소하고 다시 결제한 승인 (planRefundTenders 의 reapprovals 순서). 직원이 단말기에서 받은 값만 — 없으면 비운다 */
     reapprovals?: { approvalNo?: string | null; maskedCardNo?: string | null }[];
+    /** 계산대 반품 창의 요청 번호 — 같은 번호가 다시 오면(두 번 눌림 · 재전송) 새로 반품하지 않고 첫 반품의 결과를 돌려준다 */
+    requestId?: string | null;
   }) {
+    const replay = input.requestId ? this.findRefundReplay(input.requestId, input.receiptId) : null;
+    if (replay) return replay;
     const detail = this.getReceiptDetail(input.receiptId);
     if (!detail) throw new LocalizedError('db.receiptNotFound');
     const { receipt, lines, payments: pays } = detail;
     // 카드 차액 영수증은 따로 반품하지 않는다 — 원 영수증에서 반품하면 이 카드까지 함께 취소된다
     if (receipt.originReceiptId) throw new LocalizedError('db.refundUseOriginReceipt', { no: String(detail.originReceiptNo ?? '').padStart(4, '0') }, { code: 'REFUND_USE_ORIGIN_RECEIPT', status: 409 });
-    const remainingTotal = receipt.totalAmount - receipt.refundedAmount;
-    if (remainingTotal <= 0) throw new LocalizedError('db.receiptFullyRefunded');
+    this.assertRefundable(input.receiptId);
 
     const preset = this.getActiveTaxPreset();
     const qtyMap: Record<string, number> =
@@ -1698,6 +1868,10 @@ export class StoreDomainService {
     });
 
     if (refundAmount <= 0) throw new LocalizedError('db.selectRefundQty');
+
+    // A2 (2026-12-10 사용자 결정 "세금 몫만 다시 계산"): 이 반품이 돌려받는 세금 · 봉사료 · 과세 공급가 · 면세 몫.
+    // 반품 금액(위 quotePartialRefund)은 그대로 두고, 반품 줄 실금액에 판매 때 규칙(영수증 세금 스냅샷)으로 판매와 같은 계산을 다시 한다.
+    const taxParts = this.refundTaxPartsFor(receipt, lines, qtyMap, detail.refunds, refundAmount);
 
     const currentSaleDate = this.getCurrentSaleDate();
     const nowIso = new Date().toISOString();
@@ -1924,6 +2098,8 @@ export class StoreDomainService {
         cardCancelAmount: plan ? plan.cardCancelTotal : null,
         cardReapprovalAmount: plan ? plan.reapprovalTotal : 0,
         reapprovalReceiptId,
+        requestId: input.requestId ?? null,
+        ...taxParts,
       };
       this.db.insert(schema.refundRecords).values(rec).run();
       this.recordAudit({

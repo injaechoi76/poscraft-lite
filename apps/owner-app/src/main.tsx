@@ -749,7 +749,9 @@ function OwnerApp() {
                               ? 'appr.kind.DISCOUNT'
                               : ap.kind === 'COMPLIMENTARY'
                                 ? 'appr.kind.COMPLIMENTARY'
-                                : 'appr.kind.REFUND',
+                                : ap.kind === 'FREE_SALE'
+                                  ? 'appr.kind.FREE_SALE'
+                                  : 'appr.kind.REFUND',
                             lang,
                           )}
                         </span>

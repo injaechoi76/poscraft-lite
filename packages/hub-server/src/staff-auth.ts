@@ -50,6 +50,8 @@ export const APPROVAL_PERMISSION: Record<OwnerApprovalKind, PosPermissionCode> =
   DISCOUNT: 'DISCOUNT',
   COMPLIMENTARY: 'SERVICE_LINE',
   REFUND: 'RCPT_REFUND',
+  // 0원 무료 영수증은 할인 권한이 있는 사람(점주 · 매니저)이 승인한다 — 요청한 사원에게 권한이 있어도 승인 건을 받는다(authorize 의 always)
+  FREE_SALE: 'DISCOUNT',
 };
 
 /**
@@ -83,6 +85,8 @@ const STAFF_ROUTES: Record<string, 'STAFF' | 'OWNER_APP'> = {
   'GET /api/receipts/:receiptId': 'STAFF',
   'POST /api/receipts/:receiptId/print': 'STAFF',
   'POST /api/receipts/:receiptId/refund': 'STAFF',
+  // 한국 현금영수증 사후 기록 (단말기에서 발급한 승인번호만 — 2026-12-10)
+  'POST /api/receipts/:receiptId/payments/:paymentId/cash-receipt': 'STAFF',
   // 계산대 [프린터 설정] (등록·고치기·삭제는 처리부에서 점주·매니저만) · 실패한 주방 전표 다시 보내기
   'GET /api/pos/printer-setup': 'STAFF',
   'POST /api/pos/printers': 'STAFF',
@@ -148,8 +152,15 @@ export interface StaffAuthController {
   /**
    * 권한이 있으면 null. 없으면 승인 건을 검증해 돌려주고, 승인 건이 없거나 맞지 않으면 403 예외.
    * `alreadyClaimed` 는 같은 요청 안에서 이미 다른 줄에 쓴 승인 건 ID.
+   * `opts.always` 면 권한이 있어도 승인 건을 요구한다(0원 무료 영수증).
    */
-  authorize(user: StaffUser, kind: OwnerApprovalKind, approvalId: string | null | undefined, alreadyClaimed?: ReadonlySet<string>): ApprovalUse | null;
+  authorize(
+    user: StaffUser,
+    kind: OwnerApprovalKind,
+    approvalId: string | null | undefined,
+    alreadyClaimed?: ReadonlySet<string>,
+    opts?: { always?: boolean },
+  ): ApprovalUse | null;
 }
 
 export function registerStaffAuth(app: FastifyInstance, ctx: StaffAuthContext): StaffAuthController {
@@ -227,9 +238,9 @@ export function registerStaffAuth(app: FastifyInstance, ctx: StaffAuthContext): 
     }
   };
 
-  const authorize: StaffAuthController['authorize'] = (user, kind, approvalId, alreadyClaimed) => {
+  const authorize: StaffAuthController['authorize'] = (user, kind, approvalId, alreadyClaimed, opts) => {
     const code = APPROVAL_PERMISSION[kind];
-    if (hasPermission(user, code)) return null;
+    if (!opts?.always && hasPermission(user, code)) return null;
     if (!approvalId) {
       throw new StaffAuthError(403, 'FORBIDDEN_POS_PERMISSION', 'auth.noPermissionAskApproval', { name: user.name, code });
     }

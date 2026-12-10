@@ -603,7 +603,8 @@ export function resolveFloorGridLayout<
 // ============================================================================
 // 8. 사장님앱 (Owner App: OWN-01 ~ OWN-11) & 60초 원격 승인 계약 모델
 // ============================================================================
-export const OwnerApprovalKindSchema = z.enum(['DISCOUNT', 'COMPLIMENTARY', 'REFUND']);
+/** FREE_SALE: 🔒 받을 돈이 0원인 주문을 무료 영수증으로 끝내기 (2026-12-10 사용자 결정 — 권한이 있어도 늘 승인 건이 필요하다) */
+export const OwnerApprovalKindSchema = z.enum(['DISCOUNT', 'COMPLIMENTARY', 'REFUND', 'FREE_SALE']);
 export type OwnerApprovalKind = z.infer<typeof OwnerApprovalKindSchema>;
 
 export const OwnerApprovalStatusSchema = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED']);

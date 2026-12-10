@@ -320,6 +320,11 @@ export const saleReceipts = sqliteTable('sale_receipts', {
   requestId: text('request_id'),
   /** 카드 차액 영수증이면 원 영수증 (반품 때 카드를 취소하고 다시 결제한 것 — 매출로 세지 않고 결제만 센다) */
   originReceiptId: text('origin_receipt_id'),
+  /** 🔒 0원 무료 영수증의 사유 (1~100자) · 승인자 — 받을 돈이 0원인 주문은 승인 + 사유로만 끝낸다 (2026-12-10 사용자 결정) */
+  freeSaleReason: text('free_sale_reason'),
+  freeSaleApprovedBy: text('free_sale_approved_by'),
+  /** 판매 때 세금 규칙 (core SaleTaxSnapshot JSON) — 반품 세금은 이 규칙으로 다시 계산한다. 예전 영수증은 null (누적 비율로 나눈다) */
+  taxSnapshotJson: text('tax_snapshot_json'),
 });
 
 export const payments = sqliteTable('payments', {
@@ -358,6 +363,17 @@ export const refundRecords = sqliteTable('refund_records', {
   /** 취소한 카드 대신 다시 결제한 금액 합 (카드 차액 영수증) */
   cardReapprovalAmount: integer('card_reapproval_amount').notNull().default(0),
   reapprovalReceiptId: text('reapproval_receipt_id'),
+  /** 계산대 반품 창의 요청 번호 — 같은 번호가 다시 오면 새로 반품하지 않고 이 반품의 결과를 돌려준다 */
+  requestId: text('request_id'),
+  /**
+   * 이 반품이 돌려받은 세금 · 봉사료 · 과세 공급가 · 면세 몫과 단수 몫 (A2 — 판매 때 규칙으로 다시 계산, 마지막 반품은 남은 몫).
+   * 세무 리포트는 이 값을 반품한 날(sale_date)의 달에 넣는다. 예전 반품은 열을 더할 때 누적 비율로 채운다.
+   */
+  taxAmount: integer('tax_amount'),
+  serviceCharge: integer('service_charge'),
+  taxableSupply: integer('taxable_supply'),
+  taxFreeAmount: integer('tax_free_amount'),
+  roundingDelta: integer('rounding_delta'),
 });
 
 export const kdsTickets = sqliteTable('kds_tickets', {

@@ -10,6 +10,7 @@ import {
   DEFAULT_PRINT_TEMPLATES,
   getCountryProfile,
   legacyTableLabelToNumber,
+  ratioRefundTaxParts,
   SAMPLE_STORE_INFO,
   type PrintTemplateKind,
 } from '@poscraft-lite/core';
@@ -346,7 +347,10 @@ CREATE TABLE IF NOT EXISTS sale_receipts (
   is_test INTEGER NOT NULL DEFAULT 0,
   paid_at TEXT NOT NULL,
   request_id TEXT,
-  origin_receipt_id TEXT
+  origin_receipt_id TEXT,
+  free_sale_reason TEXT,
+  free_sale_approved_by TEXT,
+  tax_snapshot_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS payments (
@@ -381,7 +385,13 @@ CREATE TABLE IF NOT EXISTS refund_records (
   refunded_at TEXT NOT NULL,
   card_cancel_amount INTEGER,
   card_reapproval_amount INTEGER NOT NULL DEFAULT 0,
-  reapproval_receipt_id TEXT
+  reapproval_receipt_id TEXT,
+  request_id TEXT,
+  tax_amount INTEGER,
+  service_charge INTEGER,
+  taxable_supply INTEGER,
+  tax_free_amount INTEGER,
+  rounding_delta INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS kds_tickets (
@@ -557,6 +567,74 @@ function ensureCardReapprovalColumns(sqlite: Database.Database): void {
   sqlite.exec('CREATE INDEX IF NOT EXISTS idx_sale_receipts_origin ON sale_receipts(origin_receipt_id) WHERE origin_receipt_id IS NOT NULL');
 }
 
+/**
+ * 원본 POS 결제 변경 적용 (2026-12-10 사용자 결정) — 예전 DB 에는 열을 더한다. 2-PC 동기화 트리거는 열을 PRAGMA 로 읽어 허브가 켤 때 다시 만들므로 그대로 따라간다.
+ * - refund_records.request_id: 계산대 반품 창이 보내는 요청 번호 — 같은 번호의 반품이 다시 오면 새로 반품하지 않는다(두 번 눌림 · 재전송).
+ * - sale_receipts.free_sale_reason · free_sale_approved_by: 🔒 0원 주문을 승인 + 사유로 끝낸 무료 영수증.
+ */
+function ensureRefundRequestAndFreeSaleColumns(sqlite: Database.Database): void {
+  const has = (table: string) => (sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  if (!has('refund_records').includes('request_id')) sqlite.exec('ALTER TABLE refund_records ADD COLUMN request_id TEXT');
+  sqlite.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_refund_records_request_id ON refund_records(request_id) WHERE request_id IS NOT NULL');
+  const rc = has('sale_receipts');
+  if (!rc.includes('free_sale_reason')) sqlite.exec('ALTER TABLE sale_receipts ADD COLUMN free_sale_reason TEXT');
+  if (!rc.includes('free_sale_approved_by')) sqlite.exec('ALTER TABLE sale_receipts ADD COLUMN free_sale_approved_by TEXT');
+}
+
+/**
+ * A2 반품 세금 다시 계산 (2026-12-10 사용자 결정 "세금 몫만 다시 계산" · "반품한 달"):
+ * - sale_receipts.tax_snapshot_json: 판매 때 세금 규칙 (core makeSaleTaxSnapshot) — 반품은 이 규칙으로 다시 계산한다.
+ * - refund_records.tax_amount · service_charge · taxable_supply · tax_free_amount · rounding_delta: 반품마다 돌려받은 몫
+ *   (세무 리포트가 이 값을 반품한 날의 달에 넣는다).
+ * 예전 DB 에는 열을 더하고, 예전 반품은 같은 영수증 반품의 누적 금액 비율로 채운다(규칙을 다시 적용할 수 없다 — backfillRefundTaxParts).
+ * 2-PC 동기화 트리거는 열을 PRAGMA 로 읽어 허브가 켤 때 다시 만들므로 그대로 따라간다. 채우기는 양쪽 PC 가 같은 값을 얻는다(같은 계산).
+ */
+function ensureRefundTaxColumns(sqlite: Database.Database): void {
+  const has = (table: string) => (sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  if (!has('sale_receipts').includes('tax_snapshot_json')) sqlite.exec('ALTER TABLE sale_receipts ADD COLUMN tax_snapshot_json TEXT');
+  const rf = has('refund_records');
+  for (const col of ['tax_amount', 'service_charge', 'taxable_supply', 'tax_free_amount', 'rounding_delta']) {
+    if (!rf.includes(col)) sqlite.exec(`ALTER TABLE refund_records ADD COLUMN ${col} INTEGER`);
+  }
+  backfillRefundTaxParts(sqlite);
+}
+
+/** 세금 몫이 비어 있는 예전 반품 기록을 채운다 — 영수증마다 반품 순서대로 누적 금액 비율(마지막 반품은 남은 몫). 채운 행 수를 돌려준다 */
+export function backfillRefundTaxParts(sqlite: Database.Database): number {
+  const receiptIds = (sqlite.prepare('SELECT DISTINCT receipt_id AS id FROM refund_records WHERE tax_amount IS NULL').all() as { id: string }[]).map((r) => r.id);
+  if (receiptIds.length === 0) return 0;
+  const getReceipt = sqlite.prepare(
+    'SELECT tax_amount AS taxAmount, service_charge AS serviceCharge, taxable_supply AS taxableSupply, tax_free_amount AS taxFreeAmount, rounding_delta AS roundingDelta, total_amount AS totalAmount FROM sale_receipts WHERE receipt_id = ?',
+  );
+  const getRefunds = sqlite.prepare(
+    'SELECT refund_id AS id, amount, tax_amount AS taxAmount, service_charge AS serviceCharge, taxable_supply AS taxableSupply, tax_free_amount AS taxFreeAmount, rounding_delta AS roundingDelta FROM refund_records WHERE receipt_id = ? ORDER BY refunded_at, rowid',
+  );
+  const update = sqlite.prepare('UPDATE refund_records SET tax_amount = ?, service_charge = ?, taxable_supply = ?, tax_free_amount = ?, rounding_delta = ? WHERE refund_id = ?');
+  type Parts = { taxAmount: number; serviceCharge: number; taxableSupply: number; taxFreeAmount: number; roundingDelta: number };
+  let filled = 0;
+  sqlite.transaction(() => {
+    for (const id of receiptIds) {
+      const receipt = getReceipt.get(id) as (Parts & { totalAmount: number }) | undefined;
+      if (!receipt) continue;
+      const prior: Parts = { taxAmount: 0, serviceCharge: 0, taxableSupply: 0, taxFreeAmount: 0, roundingDelta: 0 };
+      let priorAmount = 0;
+      for (const r of getRefunds.all(id) as ({ id: string; amount: number } & { [K in keyof Parts]: number | null })[]) {
+        const parts: Parts =
+          r.taxAmount === null
+            ? ratioRefundTaxParts({ receipt, prior, priorAmount, refundAmount: r.amount })
+            : { taxAmount: r.taxAmount, serviceCharge: r.serviceCharge ?? 0, taxableSupply: r.taxableSupply ?? 0, taxFreeAmount: r.taxFreeAmount ?? 0, roundingDelta: r.roundingDelta ?? 0 };
+        if (r.taxAmount === null) {
+          update.run(parts.taxAmount, parts.serviceCharge, parts.taxableSupply, parts.taxFreeAmount, parts.roundingDelta, r.id);
+          filled += 1;
+        }
+        for (const k of Object.keys(prior) as (keyof Parts)[]) prior[k] += parts[k];
+        priorAmount += r.amount;
+      }
+    }
+  })();
+  return filled;
+}
+
 export function openLiteDb(dbPath: string = ':memory:'): OpenedLiteDb {
   if (dbPath !== ':memory:') {
     mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
@@ -573,6 +651,8 @@ export function openLiteDb(dbPath: string = ':memory:'): OpenedLiteDb {
   ensureTakeoutAndPartialPayColumns(sqlite);
   ensureReceiptRequestIdColumn(sqlite);
   ensureCardReapprovalColumns(sqlite);
+  ensureRefundRequestAndFreeSaleColumns(sqlite);
+  ensureRefundTaxColumns(sqlite);
   ensureDeviceAdminPinColumns(sqlite);
   normalizeLegacyTableLabels({ sqlite });
   // 2-PC 동기화 표 · 사원 PIN 변경 시각 (docs/03-two-pc-sync.md)

@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KrStorePaymentOptionsSchema, calculateBill, planRefundTenders, quotePartialRefund, refundPointShare, splitDutchShares } from '../packages/core/dist/index.js';
+import { KrStorePaymentOptionsSchema, calculateBill, parseSaleTaxSnapshot, planRefundTenders, quotePartialRefund, ratioRefundTaxParts, refundPointShare, refundTaxParts, splitDutchShares } from '../packages/core/dist/index.js';
 import { initializeStoreIfEmpty, openLiteDb } from '../packages/db/dist/index.js';
 import { startLiteHubServer } from '../packages/hub-server/dist/index.js';
 import { DeviceUi } from './lib/device-ui.mjs';
@@ -961,12 +961,47 @@ async function main() {
         if (plan.cardCancels.length > 0) await human(30, 70);
         const reapprovals = plan.reapprovals.map(() => ({ approvalNo: String(randInt(10000000, 99999999)) }));
         await human(10, 30);
-        const r = await call(staff, 'POST', `/api/receipts/${receiptId}/refund`, { reason: '시뮬레이션 반품', selectedQtyByLine: selected, approvalId, employeeName: '화면이 보낸 이름', reapprovals });
+        // 반품 창이 한 번 정해 보내는 요청 번호 (계산대 ReceiptsRefundView 와 같다) — 같은 번호를 다시 보내도 반품은 한 번
+        const refundRequestId = `sim-rfd-${receiptId}-${step}-${Math.floor(rnd() * 1e9).toString(36)}`;
+        const refundBody = { reason: '시뮬레이션 반품', selectedQtyByLine: selected, approvalId, employeeName: '화면이 보낸 이름', reapprovals, requestId: refundRequestId };
+        const dup = chance(0.15);
+        const [r, r2] = await Promise.all([
+          call(staff, 'POST', `/api/receipts/${receiptId}/refund`, refundBody),
+          dup ? call(staff, 'POST', `/api/receipts/${receiptId}/refund`, refundBody) : Promise.resolve(null),
+        ]);
         if (!expectStatus('반품', r, [200], `${step === 'PARTIAL' ? '부분' : '전액'} 반품 실행`, { amount })) return;
+        if (r2) {
+          // 두 번 눌림 · 재전송: 같은 결과, 반품 기록 한 건
+          if (r2.status !== 200 || r2.data.refunds.length !== r.data.refunds.length || r2.data.receipt.refundedAmount !== r.data.receipt.refundedAmount) {
+            finding('BUG', '반품 요청 번호', '같은 요청 번호의 반품이 두 번 처리됨', { status: r2.status, a: r.data.receipt.refundedAmount, b: r2.data?.receipt?.refundedAmount });
+          } else cover('반품: 같은 요청 번호 두 번 → 한 번만');
+        }
         if (approvalId) consumedApprovals.push(approvalId);
         const refunded = r.data.receipt.refundedAmount - cur.receipt.refundedAmount;
         if (refunded !== amount) finding('BUG', '금액 대사', '실제 반품액 ≠ 화면에서 계산한 반품액', { screen: amount, server: refunded, step });
         const rec = r.data.refunds[0];
+        // A2 반품 세금: 판매 때 규칙(영수증 스냅샷)으로 반품 줄에 판매와 같은 계산 — 시뮬레이터가 따로 계산한 몫 = 허브가 저장한 몫
+        {
+          const KEYS = ['taxAmount', 'serviceCharge', 'taxableSupply', 'taxFreeAmount', 'roundingDelta'];
+          const prior = Object.fromEntries(KEYS.map((k) => [k, cur.refunds.reduce((a, x) => a + (x[k] ?? 0), 0)]));
+          const qtyOf = selected ?? Object.fromEntries(cur.lines.map((l) => [l.lineId, l.qty - l.refundedQty]));
+          const base = { receipt: cur.receipt, prior, priorAmount: cur.receipt.refundedAmount, refundAmount: refunded };
+          const snap = parseSaleTaxSnapshot(cur.receipt.taxSnapshotJson);
+          const expected = snap
+            ? refundTaxParts({
+                ...base,
+                snapshot: snap,
+                serviceType: cur.receipt.serviceType,
+                lines: cur.lines
+                  .map((l) => ({ l, add: Math.max(0, Math.min(l.qty - l.refundedQty, qtyOf[l.lineId] ?? 0)) }))
+                  .filter((x) => x.add > 0 && x.l.qty > 0)
+                  .map(({ l, add }) => ({ net: Math.floor((l.lineNetAmount * add) / l.qty), taxCategory: l.taxCategory, takeout: !!l.takeoutYn })),
+              })
+            : ratioRefundTaxParts(base);
+          const diff = KEYS.filter((k) => expected[k] !== rec[k]);
+          if (diff.length) finding('BUG', '반품 세금', '허브가 저장한 반품 세금 몫 ≠ 판매 때 규칙으로 다시 계산한 몫', { 영수증: receiptId, step, 칸: diff, expected, hub: Object.fromEntries(KEYS.map((k) => [k, rec[k]])) });
+          else cover(step === 'PARTIAL' ? '반품 세금: 부분 반품 몫 = 다시 계산한 값' : '반품 세금: 전액(마지막) 반품 = 남은 몫');
+        }
         if (rec.employeeName !== staff.user.name) finding('BUG', '기록', '반품 처리자가 로그인한 사원이 아님', rec.employeeName);
         const entry = ledger.receipts.get(receiptId);
         entry.refunded += refunded;
@@ -1072,10 +1107,26 @@ async function main() {
     await human(20, 50);
     let tenders;
     let labels;
+    let freeSale = null;
     if (bill.total === 0) {
       // 전부 무상 증정이라 받을 돈이 0원: 계산대는 결제 줄 없이 종결한다 (0원 결제 줄은 허브가 받지 않는다)
+      // 🔒 2026-12-10: 승인 · 사유 없는 0원 결제는 허브가 거절한다 → FREE_SALE 승인 + 사유로 무료 영수증
+      const bare = await call(staff, 'POST', '/api/checkout', { ...base, serviceType, orderDiscount: discount, tenders: [], discountApprovalId });
+      if (bare.status === 400 && bare.data?.code === 'FREE_SALE_APPROVAL_REQUIRED') cover('0원 주문: 승인 없는 결제 거절');
+      else {
+        finding('BUG', scenario, '승인 · 사유 없는 0원 결제를 허브가 거절하지 않음', { status: bare.status, code: bare.data?.code });
+        return null;
+      }
+      // 승인 금액 = 주문 금액(grossSubtotal — 무상 증정 줄은 0), 계산대 결제창과 같다. 허브는 이 금액 이내인지 본다
+      const ap = await obtainApproval(staff, 'FREE_SALE', bill.grossSubtotal, '0원 무료 영수증');
+      if (!ap) {
+        if (base.ticketId) await call(manager, 'DELETE', `/api/orders/${base.ticketId}`);
+        cover('0원 주문: 승인을 못 받아 주문 삭제');
+        return null;
+      }
+      freeSale = { reason: '시뮬레이션 무료 제공', approvalId: ap.approvalId };
       tenders = [];
-      labels = ['결제: 0원(전부 무상 증정)'];
+      labels = ['결제: 0원(전부 무상 증정)', '0원 주문: 승인 + 사유로 무료 영수증'];
     } else if (people) {
       tenders = buildDutchTenders(bill.total, people, prefs);
       await human(15 * people, 40 * people); // 사람마다 카드를 꽂거나 현금을 낸다
@@ -1083,7 +1134,7 @@ async function main() {
     } else {
       ({ tenders, labels } = buildTenders(bill.total, { sessionless: false, member, prefs }));
     }
-    const body = { ...base, serviceType, orderDiscount: discount, tenders, memberId: member?.memberId ?? null, discountApprovalId, cashierName: '화면이 보낸 이름' };
+    const body = { ...base, serviceType, orderDiscount: discount, tenders, memberId: member?.memberId ?? null, discountApprovalId, cashierName: '화면이 보낸 이름', ...(freeSale ? { freeSale } : {}) };
     const done = await checkout(staff, scenario, body, bill, { member, wantCallNo: opts.wantCallNo, dutch: people > 0 });
     if (done) for (const l of labels) cover(l);
     if (done && people) {
@@ -1094,15 +1145,30 @@ async function main() {
       for (const t of tenders) extra.dutchByTender.set(t.tenderKind, (extra.dutchByTender.get(t.tenderKind) ?? 0) + 1);
       if (done.payments.length !== tenders.length) finding('BUG', '더치페이', '사람 수만큼 넣은 결제 줄 수 ≠ 영수증의 결제 줄 수', { sent: tenders.length, saved: done.payments.length });
     }
-    if (done && discountApprovalId) consumedApprovals.push(discountApprovalId);
+    if (done && discountApprovalId && !freeSale) consumedApprovals.push(discountApprovalId);
+    if (done && freeSale) consumedApprovals.push(freeSale.approvalId);
     if (!done && member) member.busy = false;
     return done ? { ...done, member } : null;
   }
 
   // 결제가 끝나면 회원을 놓아 준다 (반품은 RETURNER 페르소나가 따로 찾아와서 한다)
-  const afterSale = (station, sale) => {
+  const afterSale = async (station, sale) => {
     if (sale?.member) sale.member.busy = false;
-    return Promise.resolve();
+    // 한국: 결제 뒤 손님이 현금영수증을 요청 → 직원이 단말기에서 발급하고 승인번호만 계산대에 기록 (2026-12-10, 번호는 단말기 값)
+    const cash = IS_KR ? sale?.payments?.find((p) => p.tenderKind === 'CASH' && !p.cashReceiptNo) : null;
+    if (!cash || !chance(0.08)) return;
+    await human(20, 60);
+    const path = `/api/receipts/${sale.receipt.receiptId}/payments/${cash.paymentId}/cash-receipt`;
+    const no = String(randInt(100000000, 999999999));
+    const r = await call(station.staff, 'POST', path, { cashReceiptType: chance(0.8) ? 'INCOME' : 'EXPENSE', cashReceiptNo: no });
+    if (r.status === 409 && r.data?.code === 'CASH_RECEIPT_REFUNDED') return; // 그사이 전액 반품된 영수증
+    if (!expectStatus('현금영수증 사후 기록', r, [200], '현금영수증 기록')) return;
+    const saved = r.data.payments.find((p) => p.paymentId === cash.paymentId);
+    if (saved?.cashReceiptNo !== no) finding('BUG', '현금영수증 사후 기록', '기록한 승인번호가 그 결제 행에 남지 않음', { sent: no, saved: saved?.cashReceiptNo });
+    else cover('현금영수증: 결제 뒤 단말기 승인번호 기록');
+    const again = await call(station.staff, 'POST', path, { cashReceiptType: 'INCOME', cashReceiptNo: '1' });
+    if (again.status === 409) cover('현금영수증: 이미 기록된 결제는 다시 쓰지 않음');
+    else finding('BUG', '현금영수증 사후 기록', '이미 번호가 있는 결제에 다시 기록됨', { status: again.status });
   };
 
   // 페르소나별 통계 (자가 개선 판단용)
@@ -1321,12 +1387,8 @@ async function main() {
           finding('BUG', '금액 대사', '테이블오더에 보이는 합계 ≠ 계산대에 보이는 합계', { tablet: viaTable.data.bill.total, pos: det.data.bill.total });
         }
         if (screen.total === 0) {
-          // 전부 무상 증정인 주문: 받을 돈이 0원이다
-          const zero = await call(station.staff, 'POST', '/api/checkout', { ticketId, serviceType: 'DINE_IN', tenders: [] });
-          if (zero.status !== 200) {
-            finding('BUG', scenario, '받을 금액이 0원인 주문(전부 무상 증정)을 결제로 종결할 수 없음', { status: zero.status, message: zero.data?.message });
-            await call(manager, 'DELETE', `/api/orders/${ticketId}`);
-          }
+          // 전부 무상 증정인 주문: 받을 돈이 0원이다 — 🔒 승인 + 사유로 무료 영수증
+          await closeZeroOrder(station, ticketId, scenario);
           return null;
         }
         return payAtPos(station, scenario, { ticketId }, active, 'DINE_IN', { persona, party });
@@ -1401,6 +1463,40 @@ async function main() {
     return res;
   }
 
+  /**
+   * 🔒 받을 돈이 0원인 주문 (2026-12-10 사용자 결정 — 원본 POS BUG-0052): 승인 · 사유 없는 결제는 허브가 거절하고,
+   * FREE_SALE 승인(현장 PIN · 사장님앱)과 사유를 받아 결제 행 없는 무료 영수증으로 끝낸다. 승인을 못 받으면 주문을 지운다.
+   */
+  async function closeZeroOrder(station, ticketId, scenario) {
+    const bare = await call(station.staff, 'POST', '/api/checkout', { ticketId, serviceType: 'DINE_IN', tenders: [] });
+    if (bare.status === 400 && bare.data?.code === 'FREE_SALE_APPROVAL_REQUIRED') cover('0원 주문: 승인 없는 결제 거절');
+    else finding('BUG', scenario, '승인 · 사유 없는 0원 결제를 허브가 거절하지 않음', { status: bare.status, code: bare.data?.code });
+    if (bare.status === 200) return;
+    // 승인 금액 = 허브 견적의 주문 금액(grossSubtotal), 계산대 결제창과 같다
+    const q = await call(station.staff, 'POST', `/api/orders/${ticketId}/quote`, { serviceType: 'DINE_IN' });
+    if (!expectStatus(scenario, q, [200], '0원 주문 견적')) return;
+    const ap = await obtainApproval(station.staff, 'FREE_SALE', q.data.bill.grossSubtotal, '0원 무료 영수증');
+    if (!ap) {
+      await call(manager, 'DELETE', `/api/orders/${ticketId}`);
+      cover('0원 주문: 승인을 못 받아 주문 삭제');
+      return;
+    }
+    const zero = await call(station.staff, 'POST', '/api/checkout', {
+      ticketId,
+      serviceType: 'DINE_IN',
+      tenders: [],
+      freeSale: { reason: '시뮬레이션 무료 제공', approvalId: ap.approvalId },
+    });
+    if (!expectStatus(scenario, zero, [200], '0원 무료 영수증')) {
+      await call(manager, 'DELETE', `/api/orders/${ticketId}`);
+      return;
+    }
+    consumedApprovals.push(ap.approvalId);
+    if (zero.data.payments.length !== 0 || zero.data.receipt.totalAmount !== 0) finding('BUG', scenario, '무료 영수증에 결제 행이 있거나 합계가 0 이 아님', zero.data.payments);
+    if (zero.data.receipt.freeSaleReason !== '시뮬레이션 무료 제공' || !zero.data.receipt.freeSaleApprovedBy) finding('BUG', scenario, '무료 영수증에 사유 · 승인자가 남지 않음', zero.data.receipt);
+    cover('0원 주문: 승인 + 사유로 무료 영수증');
+  }
+
   /** 골라서 먼저 낸 테이블의 마지막 결제: 남은 금액(quote) 그대로. 영수증 합계의 합 = 한 번에 계산한 합계 */
   async function payRestAfterSplit(station, ticketId, scenario, split, persona, party) {
     const det = await call(station.staff, 'GET', `/api/orders/${ticketId}`);
@@ -1412,8 +1508,7 @@ async function main() {
     if (q.data.bill.total !== det.data.remainingAmount) finding('BUG', '골라서 결제', '마지막 결제 금액 ≠ 주문 화면의 남은 금액', { quote: q.data.bill.total, remaining: det.data.remainingAmount });
     let sale;
     if (q.data.bill.total === 0) {
-      const zero = await call(station.staff, 'POST', '/api/checkout', { ticketId, serviceType: 'DINE_IN', tenders: [] });
-      expectStatus('골라서 결제', zero, [200], '남은 금액 0원 결제');
+      await closeZeroOrder(station, ticketId, '골라서 결제');
       return null;
     } else {
       sale = await payAtPos(station, scenario, { ticketId }, null, 'DINE_IN', { quoteBill: q.data.bill, persona, party });
@@ -1482,6 +1577,25 @@ async function main() {
       cover(scenario);
       personaStat(persona, 'sales');
     }
+    void track(afterSale(station, sale));
+  }
+
+  /** 한 줄 포장 주문을 통째로 무상 증정 → 받을 돈 0원: payAtPos 가 승인 없는 결제 거절 · FREE_SALE 승인 · 무료 영수증을 확인한다 */
+  async function zeroOrderScene() {
+    const station = pickStation();
+    const sale = await station.lock.run(async () => {
+      const p = products.find((x) => x.price > 0 && !soldOutNow.has(x.productId));
+      if (!p) return null;
+      let line = { productId: p.productId, qty: 1, isComplimentary: true };
+      if (!hasPerm(station.staff, 'SERVICE_LINE')) {
+        const ap = await obtainApproval(station.staff, 'COMPLIMENTARY', p.price, `무상 증정 ${p.name} × 1`);
+        if (!ap) return null;
+        consumedApprovals.push(ap.approvalId);
+        line = { ...line, approvalId: ap.approvalId };
+      }
+      return payAtPos(station, '0원 주문(전부 무상 증정)', { tableId: null, draftLines: [line] }, draftCalcLines([line]), 'TAKEOUT', { noDutch: true });
+    });
+    if (sale) cover('0원 주문: 무료 영수증 종결');
     void track(afterSale(station, sale));
   }
 
@@ -1963,6 +2077,8 @@ async function main() {
   console.log(`[2부] 선불(호출번호) 영업 — ${prepaidCount}팀`);
   const prepaidEnd = await runPhase('PREPAID', prepaidCount, (i) => {
     if (i === Math.floor(prepaidCount * 0.5)) void track(cashIo('OUT', IS_KR ? 20_000 : 150_000, '얼음 구매'));
+    // 🔒 0원 주문(전부 무상 증정)은 무작위로 거의 나오지 않는다 — 하루 두 번 일부러 넣는다 (승인 + 사유 → 무료 영수증)
+    if (i === Math.floor(prepaidCount * 0.25) || i === Math.floor(prepaidCount * 0.75)) void track(zeroOrderScene());
   });
   await drain();
   backgroundStop = true;
@@ -2037,7 +2153,15 @@ async function main() {
       if (a !== m) finding('BUG', '2-PC 대사', `${t} 건수가 다름`, { admin: a, main: m });
     }
     const sums = (q) => [sql(q)[0].s, adminSql(q)[0].s];
-    for (const q of ['select coalesce(sum(total_amount),0) as s from sale_receipts', 'select coalesce(sum(refunded_amount),0) as s from sale_receipts', 'select coalesce(sum(amount),0) as s from payments', 'select coalesce(sum(points),0) as s from members']) {
+    for (const q of [
+      'select coalesce(sum(total_amount),0) as s from sale_receipts',
+      'select coalesce(sum(refunded_amount),0) as s from sale_receipts',
+      'select coalesce(sum(amount),0) as s from payments',
+      'select coalesce(sum(points),0) as s from members',
+      // A2: 반품 세금 몫 · 판매 세금 스냅샷도 관리자 PC 로 간다
+      'select coalesce(sum(tax_amount),0) + coalesce(sum(service_charge),0) + coalesce(sum(taxable_supply),0) + coalesce(sum(tax_free_amount),0) + coalesce(sum(rounding_delta),0) as s from refund_records',
+      'select count(tax_snapshot_json) as s from sale_receipts',
+    ]) {
       const [m, a] = sums(q);
       if (m !== a) finding('BUG', '2-PC 대사', `합계가 다름: ${q}`, { admin: a, main: m });
     }
@@ -2067,6 +2191,26 @@ async function main() {
   dbCheck('영업이 끝났는데 열린 주문이 남음', sql("select ticket_id, table_id, status from order_tickets where status in ('OPEN','HELD')"));
   dbCheck('결제된 주문에 주방 표가 조리 대상으로 남음', sql("select k.kds_ticket_id, k.state, t.status from kds_tickets k join order_tickets t on t.ticket_id = k.ticket_id where k.state in ('RECEIVED','COOKING','DONE','CALLED')"));
   dbCheck('영수증과 주문 상태가 어긋남(결제됐는데 주문이 PAID 아님)', sql("select r.receipt_id, t.status from sale_receipts r join order_tickets t on t.ticket_id = r.ticket_id where r.origin_receipt_id is null and t.status != 'PAID'"));
+  // A2 반품 세금 (2026-12-10 사용자 결정 "세금 몫만 다시 계산"): 모든 판매에 세금 스냅샷, 모든 반품에 세금 몫, 전액 반품된 영수증은 칸별 합 = 원 판매
+  dbCheck('판매 영수증에 세금 스냅샷이 없음', sql('select receipt_id from sale_receipts where origin_receipt_id is null and tax_snapshot_json is null'));
+  dbCheck('반품 기록에 세금 몫이 비어 있음', sql('select refund_id from refund_records where tax_amount is null or service_charge is null or taxable_supply is null or tax_free_amount is null or rounding_delta is null'));
+  for (const col of ['tax_amount', 'service_charge', 'taxable_supply', 'tax_free_amount', 'rounding_delta']) {
+    dbCheck(`전액 반품된 영수증: 반품 ${col} 합 ≠ 원 판매`, sql(`select r.receipt_id, r.${col} as sale, (select coalesce(sum(f.${col}),0) from refund_records f where f.receipt_id = r.receipt_id) as refunded from sale_receipts r where r.origin_receipt_id is null and r.status = 'REFUNDED' and r.${col} != refunded`));
+  }
+  for (const col of ['tax_amount', 'service_charge', 'tax_free_amount']) {
+    dbCheck(`부분 반품: 반품 ${col} 합이 0 ~ 원 판매 밖`, sql(`select r.receipt_id, r.${col} as sale, (select coalesce(sum(f.${col}),0) from refund_records f where f.receipt_id = r.receipt_id) as refunded from sale_receipts r where r.origin_receipt_id is null and (refunded < 0 or refunded > r.${col})`));
+  }
+  {
+    const taxSales = sql("select coalesce(sum(tax_amount),0) as t, coalesce(sum(service_charge),0) as s from sale_receipts where origin_receipt_id is null and sale_date = ?", close.saleDate)[0];
+    const taxRefunds = sql('select coalesce(sum(tax_amount),0) as t, coalesce(sum(service_charge),0) as s from refund_records where sale_date = ?', close.saleDate)[0];
+    same('반품 세금 대사', '관리자 리포트 순세액 = 판매 세금 − 반품 세금(저장값)', taxSales.t - taxRefunds.t, report.summary.taxNet);
+    same('반품 세금 대사', '관리자 리포트 순봉사료 = 판매 봉사료 − 반품 봉사료(저장값)', taxSales.s - taxRefunds.s, report.summary.serviceChargeNet);
+    const monthRow = report.taxReport?.find((x) => x.yearMonth === close.saleDate.slice(0, 6));
+    if (monthRow) same('반품 세금 대사', '세무 리포트 그 달 세금 = 판매 세금 − 반품 세금', taxSales.t - taxRefunds.t, monthRow.taxAmount);
+    const ownerMonth = ownerBoot?.monthSalesSummary?.taxReport?.find((x) => x.yearMonth === close.saleDate.slice(0, 6));
+    if (ownerMonth && monthRow) same('반품 세금 대사', '사장님앱 월 세무 세금 = 관리자 세무 리포트', monthRow.taxAmount, ownerMonth.taxAmount);
+    if (taxRefunds.t > 0 || taxRefunds.s > 0) cover('반품 세금: 리포트 · 사장님앱이 저장값으로 대사됨');
+  }
   if (!IS_KR) dbCheck('Rp 100 단위가 아닌 영수증', sql('select receipt_id, total_amount from sale_receipts where total_amount % 100 != 0'));
   // 포인트를 반품 비율대로 돌려주면 나머지 돈(현금 · 카드 몫)이 Rp 100 단위를 벗어날 수 있다 — 현금으로 줄 수 없는 금액
   if (!IS_KR) dbCheck('Rp 100 단위가 아닌 현금 반품액', sql('select f.refund_id, f.amount, f.cash_refund_amount, r.used_points, r.total_amount from refund_records f join sale_receipts r on r.receipt_id = f.receipt_id where f.cash_refund_amount % 100 != 0'));
