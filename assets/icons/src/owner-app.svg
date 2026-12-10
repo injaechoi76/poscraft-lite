@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- POSCraft Lite 앱 아이콘 원본: 사장님앱. 고친 뒤 node tools/make-icons.mjs 로 PNG · ICO 를 다시 만든다. -->
+  <!-- 그림: Tabler Icons "chart-line" (outline) · MIT License · Copyright (c) 2020-2024 Paweł Kuna · THIRD_PARTY_NOTICES.md -->
+  <rect id="bg" width="512" height="512" rx="112" fill="#534AB7"/>
+  <g id="glyph" transform="translate(112 112) scale(12)" fill="none" stroke="#EEEDFE" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 19l16 0"/>
+    <path d="M4 15l4 -6l4 2l4 -5l4 4"/>
+  </g>
+  <circle id="dot" cx="404" cy="404" r="30" fill="#FAC775"/>
+</svg>

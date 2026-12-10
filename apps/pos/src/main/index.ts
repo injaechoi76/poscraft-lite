@@ -346,6 +346,8 @@ async function createWindows() {
     fullscreen: isKdsRole,
     useContentSize: true,
     title: `POSCraft Lite (${role})`,
+    // 창 · 작업 표시줄 아이콘 (tools/make-icons.mjs 가 만든 계산대 아이콘 — 렌더러 빌드에 들어 있다)
+    icon: path.join(import.meta.dirname, '../renderer/icon.ico'),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

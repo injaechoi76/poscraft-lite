@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- POSCraft Lite 앱 아이콘 원본: 계산대. 고친 뒤 node tools/make-icons.mjs 로 PNG · ICO 를 다시 만든다. -->
+  <!-- 그림: Tabler Icons "cash-register" (outline) · MIT License · Copyright (c) 2020-2024 Paweł Kuna · THIRD_PARTY_NOTICES.md -->
+  <rect id="bg" width="512" height="512" rx="112" fill="#0F6E56"/>
+  <g id="glyph" transform="translate(112 112) scale(12)" fill="none" stroke="#E1F5EE" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M21 15h-2.5c-.398 0 -.779 .158 -1.061 .439c-.281 .281 -.439 .663 -.439 1.061c0 .398 .158 .779 .439 1.061c.281 .281 .663 .439 1.061 .439h1c.398 0 .779 .158 1.061 .439c.281 .281 .439 .663 .439 1.061c0 .398 -.158 .779 -.439 1.061c-.281 .281 -.663 .439 -1.061 .439h-2.5"/>
+    <path d="M19 21v1m0 -8v1"/>
+    <path d="M13 21h-7c-.53 0 -1.039 -.211 -1.414 -.586c-.375 -.375 -.586 -.884 -.586 -1.414v-10c0 -.53 .211 -1.039 .586 -1.414c.375 -.375 .884 -.586 1.414 -.586h2m12 3.12v-1.12c0 -.53 -.211 -1.039 -.586 -1.414c-.375 -.375 -.884 -.586 -1.414 -.586h-2"/>
+    <path d="M16 10v-6c0 -.53 -.211 -1.039 -.586 -1.414c-.375 -.375 -.884 -.586 -1.414 -.586h-4c-.53 0 -1.039 .211 -1.414 .586c-.375 .375 -.586 .884 -.586 1.414v6m8 0h-8m8 0h1m-9 0h-1"/>
+    <path d="M8 14v.01"/>
+    <path d="M8 17v.01"/>
+    <path d="M12 13.99v.01"/>
+    <path d="M12 17v.01"/>
+  </g>
+  <circle id="dot" cx="404" cy="404" r="30" fill="#FAC775"/>
+</svg>

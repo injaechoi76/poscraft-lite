@@ -30,6 +30,9 @@ Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
+; 설치 파일 · 제거 목록 아이콘 (assets/icons/pos.ico — tools/make-icons.mjs). 바로가기는 exe 에 든 아이콘을 쓴다
+SetupIconFile=..\assets\icons\pos.ico
+UninstallDisplayIcon={app}\POSCraft-Lite.exe
 
 [Files]
 ; 계산대 프로그램(Electron) 실행 폴더 전체 — 웹 화면 · 기본 사진 · 태블릿용 APK · 네트워크 스크립트는 resources 안에 있다

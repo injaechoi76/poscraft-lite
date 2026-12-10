@@ -94,7 +94,8 @@ await build({
     asar: true,
     directories: { output: path.join(WORK, 'builder-out'), app: DEPLOY },
     files: ['dist/**/*', 'package.json', 'node_modules/**/*'],
-    win: { signAndEditExecutable: false },
+    // exe 아이콘 · 버전 정보는 넣고(assets/icons/pos.ico — tools/make-icons.mjs) 서명만 하지 않는다
+    win: { icon: path.join(ROOT, 'assets/icons/pos.ico'), signExecutable: false },
     extraMetadata: { main: 'dist/main/index.js' },
   },
 });
