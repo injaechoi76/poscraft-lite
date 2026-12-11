@@ -2886,7 +2886,7 @@ export class StoreDomainService {
           kdsRole: input.kdsRole ?? null,
           tableId: input.tableId ?? null,
           ipAddress: input.ipAddress ?? existing.ipAddress,
-          appVersion: input.appVersion ?? '0.1.0',
+          appVersion: input.appVersion ?? null,
           lastSeenAt: nowIso,
           ...(hardwareId ? { hardwareId } : {}),
         })
@@ -2902,7 +2902,7 @@ export class StoreDomainService {
           kdsRole: input.kdsRole ?? null,
           tableId: input.tableId ?? null,
           ipAddress: input.ipAddress ?? null,
-          appVersion: input.appVersion ?? '0.1.0',
+          appVersion: input.appVersion ?? null,
           lastSeenAt: nowIso,
           hardwareId,
         })
