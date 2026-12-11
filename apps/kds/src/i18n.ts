@@ -296,7 +296,7 @@ export const KDS_DICT = {
   // ── 전체 모니터(MONITOR) ──
   'monitor.title': {
     ko: '📊 전체 모니터 현황판 — 전 코너 접수·조리·서빙·호출 통합 뷰',
-    en: '📊 Overview monitor — all stations: received, cooking, serving and calls',
+    en: '📊 Overview Monitor — all stations: received, cooking, serving and calls',
     id: '📊 Monitor keseluruhan — semua stasiun: diterima, dimasak, disajikan, dipanggil',
     zh: '📊 总览屏 — 全部档口的接单、制作、上菜、叫号汇总',
     ja: '📊 全体モニター — 全コーナーの受付・調理・提供・呼出を一覧',

@@ -3,6 +3,7 @@ export * from './money.js';
 export * from './refund-tax.js';
 export * from './payments.js';
 export * from './kds.js';
+export * from './device-label.js';
 export * from './network.js';
 export * from './i18n.js';
 export * from './receipt.js';

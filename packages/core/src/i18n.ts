@@ -171,10 +171,16 @@ export const CORE_DICT = {
   'kds.role.MONITOR': {
     id: 'Monitor keseluruhan',
     ko: '전체 모니터',
-    en: 'Overview monitor',
+    en: 'Overview Monitor',
     zh: '总览屏',
     ja: '全体モニター',
   },
+  // 기기 종류 (허브가 받는 deviceKind) — 관리자 웹 · 사장님앱 기기 목록에 코드 대신 보인다 (device-label.ts)
+  'device.kind.MAIN_POS': { id: 'Kasir utama', ko: '메인 계산대', en: 'Main register', zh: '主收银台', ja: 'メインレジ' },
+  'device.kind.SUB_POS': { id: 'Kasir pendukung', ko: '보조 계산대', en: 'Secondary register', zh: '副收银台', ja: 'サブレジ' },
+  'device.kind.KDS_PC': { id: 'PC KDS', ko: 'KDS PC', en: 'KDS PC', zh: 'KDS 电脑', ja: 'KDS PC' },
+  'device.kind.KDS_APK': { id: 'Tablet KDS', ko: 'KDS 태블릿', en: 'KDS tablet', zh: 'KDS 平板', ja: 'KDSタブレット' },
+  'device.kind.TABLE_ORDER_APK': { id: 'Tablet pesan di meja', ko: '테이블오더 태블릿', en: 'Table order tablet', zh: '桌边点餐平板', ja: 'テーブルオーダータブレット' },
   'admin.nav.dashboard': {
     id: 'Ringkasan Hari Ini',
     ko: '오늘 현황',

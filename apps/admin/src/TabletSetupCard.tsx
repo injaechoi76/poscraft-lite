@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KDS_ROLES, tableDisplayName, tr, type CoreDictKey, type UiLang } from '@poscraft-lite/core';
+import { KDS_ROLES, deviceDisplayName, tableDisplayName, tr, type CoreDictKey, type UiLang } from '@poscraft-lite/core';
 import { adminApi, type DiningTableDto, type TabletProbeDto, type TabletScanRow, type TabletSetupStepDto } from './api';
 
 /** 장비 설정은 매장주(점주)로 로그인했을 때만 (2026-11-30 사용자 결정 — 사번 · PIN 을 다시 받지 않는다. 허브도 세션으로 확인한다) */
@@ -132,7 +132,7 @@ export function TabletSetupCard({ lang, tables, onToast }: { lang: UiLang; table
             <div key={d.ip} className={`flex items-center justify-between gap-3 px-3 py-2 ${selected === d.ip ? 'bg-indigo-50' : ''}`}>
               <div className="min-w-0">
                 <div className="text-sm font-bold text-slate-900">{d.ip}</div>
-                <div className="text-[11px] text-slate-500">{d.label ?? t('tab.unknownDevice')}</div>
+                <div className="text-[11px] text-slate-500">{deviceDisplayName(d, lang) ?? t('tab.unknownDevice')}</div>
               </div>
               <button
                 type="button"

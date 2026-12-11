@@ -7,7 +7,7 @@ import { SERVER_HUB_DICT } from '../src/server-i18n.js';
 // 같은 표가 KDS(apps/kds/test/monitor-name.test.ts) · 관리자 웹(apps/admin/test/monitor-name.test.ts) 시험에도 있다.
 export const MONITOR_NAME = {
   ko: '전체 모니터',
-  en: 'Overview monitor',
+  en: 'Overview Monitor',
   id: 'Monitor keseluruhan',
   zh: '总览屏',
   ja: '全体モニター',

@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CREDIT_LINE, UI_LANG_CODES, pickLocalizedName, tableDisplayName, tr, type UiLang } from '@poscraft-lite/core';
+import { CREDIT_LINE, UI_LANG_CODES, deviceDisplayName, pickLocalizedName, tableDisplayName, tr, type UiLang } from '@poscraft-lite/core';
 import { LangSelectBox } from './LangSelectBox';
 import { LogoutIcon } from './LogoutIcon';
 import { QrScanner } from './QrScanner';
@@ -1080,7 +1080,7 @@ function OwnerApp() {
                   </div>
                   {boot.status.devices.map((dv) => (
                     <div key={dv.deviceId} className="flex justify-between p-2 rounded-lg bg-slate-900">
-                      <span className="font-semibold">{dv.label}</span>
+                      <span className="font-semibold">{deviceDisplayName(dv, lang)}</span>
                       <span className={`font-mono text-[11px] ${dv.online ? 'text-slate-400' : 'text-rose-400 font-bold'}`}>
                         {dv.online ? clockTime(dv.lastSeenAt) : t('store.deviceOffline', lang, { time: shortDateTime(dv.lastSeenAt) })}
                       </span>

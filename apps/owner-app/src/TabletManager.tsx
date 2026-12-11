@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KDS_ROLES, tableDisplayName, tr, type CoreDictKey, type UiLang } from '@poscraft-lite/core';
+import { KDS_ROLES, deviceDisplayName, tableDisplayName, tr, type CoreDictKey, type UiLang } from '@poscraft-lite/core';
 import { ownerApi, type DeviceKioskRow, type KioskActionDto, type TabletProbeDto, type TabletScanRow, type TabletSetupStepDto } from './api';
 
 const ACTION_LABEL: Record<KioskActionDto, CoreDictKey> = {
@@ -218,7 +218,7 @@ export function TabletManager({ lang, onClose, onToast }: { lang: UiLang; onClos
                   return (
                     <div key={row.deviceId} className="rounded-2xl bg-slate-950 border border-slate-800 p-3 space-y-2">
                       <div className="text-sm font-bold text-slate-100">
-                        {row.label} <span className="text-[11px] font-mono text-slate-500">{row.ipAddress ?? ''}</span>
+                        {deviceDisplayName(row, lang)} <span className="text-[11px] font-mono text-slate-500">{row.ipAddress ?? ''}</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                         <span className={`px-2 py-0.5 rounded-full ${badge.cls}`}>{badge.text}</span>
@@ -248,7 +248,7 @@ export function TabletManager({ lang, onClose, onToast }: { lang: UiLang; onClos
                         <button
                           type="button"
                           onClick={async () => {
-                            if (!window.confirm(t('kio.forgetConfirm', { name: row.label }))) return;
+                            if (!window.confirm(t('kio.forgetConfirm', { name: deviceDisplayName(row, lang) }))) return;
                             try {
                               await ownerApi.deleteDevice(row.deviceId);
                               await loadRows();
@@ -312,7 +312,7 @@ export function TabletManager({ lang, onClose, onToast }: { lang: UiLang; onClos
                     className={`w-full text-left rounded-2xl border p-3 ${selected === d.ip ? 'border-emerald-500 bg-emerald-950/40' : 'border-slate-800 bg-slate-950'}`}
                   >
                     <div className="text-sm font-bold text-slate-100">{d.ip}</div>
-                    <div className="text-[11px] text-slate-400">{d.label ?? t('tab.unknownDevice')}</div>
+                    <div className="text-[11px] text-slate-400">{deviceDisplayName(d, lang) ?? t('tab.unknownDevice')}</div>
                   </button>
                 ))}
                 {busy === 'probe' && <p className="text-xs font-bold text-slate-300">{t('tab.probing')}</p>}

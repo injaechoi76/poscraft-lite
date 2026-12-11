@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { tr, type CoreDictKey, type UiLang } from '@poscraft-lite/core';
+import { deviceDisplayName, tr, type CoreDictKey, type UiLang } from '@poscraft-lite/core';
 import { adminApi, type AdminBootstrapPayload, type ApkLatestDto, type DeviceKioskRow, type KioskActionDto } from './api';
 
 /** 장비 설정은 매장주(점주)로 로그인했을 때만 (2026-11-30 사용자 결정 — 사번 · PIN 을 다시 받지 않는다. 허브도 세션으로 확인한다) */
@@ -171,7 +171,7 @@ export function DeviceKioskCard({ lang, boot, onToast }: { lang: UiLang; boot: A
               <div key={row.deviceId} className="flex items-center justify-between gap-3 px-3 py-2.5">
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-sm font-bold text-slate-900 truncate">
-                    {row.label} <span className="text-[11px] font-mono text-slate-400">{row.ipAddress ?? ''}</span>
+                    {deviceDisplayName(row, lang)} <span className="text-[11px] font-mono text-slate-400">{row.ipAddress ?? ''}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                     <span className={`px-2 py-0.5 rounded-full ${badge.cls}`}>{badge.text}</span>
@@ -208,7 +208,7 @@ export function DeviceKioskCard({ lang, boot, onToast }: { lang: UiLang; boot: A
                       type="button"
                       disabled={!IS_OWNER}
                       onClick={async () => {
-                        if (!window.confirm(t('kio.forgetConfirm', { name: row.label }))) return;
+                        if (!window.confirm(t('kio.forgetConfirm', { name: deviceDisplayName(row, lang) }))) return;
                         try {
                           await adminApi.deleteDevice(row.deviceId);
                           await load();

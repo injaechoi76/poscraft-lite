@@ -5,6 +5,8 @@ import {
   UI_LANG_CODES,
   UI_LANG_META,
   coreLabel,
+  deviceDisplayName,
+  deviceKindName,
   getCountryProfile,
   pickLocalizedName,
   resolveProductLabel,
@@ -150,7 +152,7 @@ export function DashboardSection({ boot, lang }: { boot: AdminBootstrapPayload; 
               return (
                 <div key={d.deviceId} className="flex justify-between p-2.5 rounded-lg bg-slate-50 text-xs">
                   <span className="font-bold">
-                    {d.label} ({d.deviceKind})
+                    {deviceDisplayName(d, lang)} ({deviceKindName(d.deviceKind, lang)})
                   </span>
                   <span className={offline ? 'text-rose-600 font-bold' : 'text-slate-500'}>
                     {offline ? tr('kio.state.offline', lang, { time: new Date(d.lastSeenAt).toLocaleTimeString() }) : (d.ipAddress ?? 'LAN')}
