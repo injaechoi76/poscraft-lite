@@ -40,6 +40,8 @@ export interface StoreSetupContext {
   isMainPcRequest(req: FastifyRequest): boolean;
   /** 백업 폴더 (메모리 DB 면 null) — 허브의 resolveBackupDir 와 같은 규칙 */
   backupDir(): string | null;
+  /** 사진 · 광고 폴더 (백업에 새 파일을 함께 남긴다) */
+  mediaDir(): string;
   broadcast(event: { type: string; payload?: unknown }): void;
   /** 매장 설정이 바뀐 것을 기기들에 알린다 (store.settings_updated — 결제 비밀 값은 가린다) */
   notifySettingsChanged(): void;
@@ -135,7 +137,7 @@ export function registerStoreSetup(app: FastifyInstance, ctx: StoreSetupContext)
     if (dir) {
       try {
         const retention = ctx.domain.getSettings().backupRetentionDays === 15 ? 15 : 30;
-        backupFile = (await runAutoBackupAndPrune(ctx.openedDb, dir, retention)).backupFile;
+        backupFile = (await runAutoBackupAndPrune(ctx.openedDb, dir, retention, Date.now(), ctx.mediaDir())).backupFile;
       } catch (e) {
         return fail(reply, req, 500, 'BACKUP_FAILED', 'setup.backupFailed', { reason: (e as Error).message });
       }

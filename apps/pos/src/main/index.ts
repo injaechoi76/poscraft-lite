@@ -10,10 +10,12 @@ import {
   discoverMainPosHub,
   doesBeaconMatchPinnedIdentity,
   normalizeMacAddress,
+  serverText,
+  storeBaseLang,
   type DiscoveryBeacon,
   type PinnedHubIdentity,
 } from '@poscraft-lite/core';
-import { initializeStoreIfEmpty, openLiteDb } from '@poscraft-lite/db';
+import { applyPendingRestore, initializeStoreIfEmpty, openLiteDb } from '@poscraft-lite/db';
 import { startLiteHubServer, type RunningHubServer } from '@poscraft-lite/hub-server';
 import type { UsbPrintHandler } from '@poscraft-lite/print';
 import {
@@ -23,6 +25,7 @@ import {
   type InstalledExecutableRole,
 } from './device-role.js';
 import { CustomerDisplayController } from './customer-display.js';
+import { prepareDatabaseBeforeOpen } from './restore-startup.js';
 import { isCustomerDisplayRole } from './customer-display-rules.js';
 import { resolveRendererIndexHtml } from './renderer-entry.js';
 
@@ -253,6 +256,17 @@ async function createWindows() {
   if (role === 'ALL_IN_ONE' || role === 'MAIN_POS_ONLY' || role === 'ADMIN_DB_ONLY') {
     const dbFileName = role === 'ADMIN_DB_ONLY' ? 'poscraft-lite-admin.sqlite' : 'poscraft-lite.sqlite';
     const dbPath = process.env.POS_LITE_DB_PATH ?? path.join(userDataDir, dbFileName);
+    // 관리자 웹 [복원]이 준비한 백업이 있으면 DB 를 열기 전에 바꾼다 (지금 DB · -wal · -shm 은 before-restore 폴더로 옮겨 보관).
+    // 바꾸지 못하면 지금 DB 를 그대로 연다 — 결과는 허브가 켜질 때 감사 기록으로 남긴다.
+    // 바꾸다 멈췄는데 DB 파일이 없으면 새 빈 DB 를 만들지 않고 알린 뒤 끈다 (restore-startup.ts)
+    const prepared = prepareDatabaseBeforeOpen(dbPath, applyPendingRestore, existsSync);
+    if (prepared.result) console.log(`[restore] ${prepared.result.applied ? 'applied' : `skipped (${prepared.result.reason})`} ${prepared.result.sourceFile ?? ''}`);
+    if (prepared.error) console.error('[restore] failed before opening the database', prepared.error);
+    if (!prepared.open) {
+      dialog.showErrorBox('POSCraft Lite', serverText('restore.startupFailed', storeBaseLang(roleCfg.country ?? 'KR'), { dir: path.dirname(dbPath), reason: prepared.error ?? '' }));
+      app.quit();
+      return;
+    }
     const openedDb = openLiteDb(dbPath);
 
     // 설치 파일의 [시작 데이터] 선택 (device-role.json 의 seedSample). 값이 없으면(예전 설치본 · 개발 실행) 샘플 매장으로 시작한다.
@@ -277,6 +291,11 @@ async function createWindows() {
       installRole: role,
       usbPrintHandler: electronUsbPrintHandler,
       listUsbPrinters: electronListUsbPrinters,
+      // 관리자 웹 [복원]: 백업을 준비했으면 프로그램을 다시 켠다 — 켜질 때 바꾼다 (다시 켜기가 실패해도 DB 는 그대로, 다음에 켤 때 처리)
+      onRestoreStaged: () => {
+        app.relaunch();
+        app.exit(0);
+      },
       ...(resourcesDir
         ? {
             webAppDirs: {

@@ -457,6 +457,39 @@ export interface ExternalAccessStatusDto {
   devices: { deviceId: string; label: string; pairedBy: string; createdAt: string; lastSeenAt: string | null }[];
 }
 
+/** 백업에서 되돌리기 — 백업 폴더의 백업 파일 목록 */
+export interface BackupListDto {
+  backupDir: string;
+  dayOpen: boolean;
+  syncLinked: boolean;
+  files: { name: string; size: number; modifiedAt: string }[];
+}
+
+/** 백업에서 되돌리기 — 고른 백업 미리 보기 (아무것도 바꾸지 않음) */
+export interface RestorePreviewDto {
+  file: string;
+  storeName: string | null;
+  country: string | null;
+  otherStoreFreshInstall: boolean;
+  receipts: number;
+  refunds: number;
+  lastPaidAt: string | null;
+  openSaleDate: string | null;
+  lost: { receipts: number; refunds: number };
+  receiptReuse: { saleDate: string; from: number; to: number } | null;
+  dayOpen: boolean;
+  syncLinked: boolean;
+}
+
+export interface RestoreResultDto {
+  ok: boolean;
+  file: string;
+  beforeBackup: string;
+  lost: { receipts: number; refunds: number };
+  mediaRestored: number;
+  restarting: boolean;
+}
+
 export interface TabletScanRow {
   ip: string;
   label: string | null;
@@ -1317,6 +1350,17 @@ export const adminApi = {
   },
   async runBackupNow(): Promise<{ backupFile: string; prunedFiles: string[] }> {
     return hubFetch('/api/backup/run', { method: 'POST', body: '{}' });
+  },
+
+  // 백업에서 되돌리기 (hub-server/src/backup-restore.ts) — 메인 계산대 PC · 점주 세션 · 점주 PIN
+  async listBackups(): Promise<BackupListDto> {
+    return hubFetch('/api/backup/list');
+  },
+  async previewRestore(file: string): Promise<RestorePreviewDto> {
+    return hubFetch('/api/backup/restore/preview', { method: 'POST', body: JSON.stringify({ file }) });
+  },
+  async restoreBackup(body: { file: string; empNo: string; pin: string }): Promise<RestoreResultDto> {
+    return hubFetch('/api/backup/restore', { method: 'POST', body: JSON.stringify(body) });
   },
 
   // 처음 설정 마법사 · 개점 전 초기화 · 샘플 메뉴 지우기 (hub-server/src/store-setup.ts)

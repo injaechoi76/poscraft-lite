@@ -174,7 +174,21 @@ If a refunded item was paid by card, the whole card payment is canceled on the t
 <details>
 <summary><b>Where is my data, and how is it backed up?</b></summary>
 
-In SQLite files under `%APPDATA%\POSCraft-Lite` on the shop PC. Pick a backup folder (USB, a synced folder…) in the admin web and backups run automatically; backups older than 15 or 30 days are removed.
+In SQLite files under `%APPDATA%\POSCraft-Lite` on the shop PC (the admin + DB PC of a 2-PC setup uses `poscraft-lite-admin.sqlite`). Photos and ad videos you upload are in the `media` folder next to it.
+
+**Backup** — a backup is made automatically every time you close the day, together with any new photos and ads; [Run backup now] in the admin web's [Auto backup settings] window makes one at any time. Backups older than 15 or 30 days are removed. **Keep the backup folder on a device outside the shop PC** (a USB drive, a synced folder such as OneDrive) — the default `backup` folder sits on the same disk, so a disk failure takes the backups with it.
+
+**Restore in the admin web** — on the main register PC, sign in as the store owner, open [Auto backup settings] (bottom left) → [Restore from a backup…], pick a backup, check what will be removed (sales and refunds after that time, and a warning if receipt numbers of the same business day will be used again), then enter the owner's employee number and PIN. The day must be closed and a 2-PC link must be removed first. The current data is backed up first, missing photos and ads are copied back, and the register program restarts to switch over (the old database is kept in a `before-restore-<time>` folder).
+
+**Restoring by hand** (only when the program will not start):
+
+**Move `poscraft-lite.sqlite` together with `poscraft-lite.sqlite-wal` and `poscraft-lite.sqlite-shm` — always all three.** If only the main file is replaced and the old `-wal` / `-shm` stay, SQLite replays the old changes over the backup and the restore is silently undone (the database still looks healthy).
+
+1. Close the register program completely (no `POSCraft-Lite.exe` left in Task Manager).
+2. Open `%APPDATA%\POSCraft-Lite` in File Explorer and move those three files to another folder (keep them — do not delete).
+3. Copy the backup `poscraft-lite-backup-<time>.sqlite` there and rename it `poscraft-lite.sqlite`. Check that no `-wal` / `-shm` file is left.
+4. On a new PC, also copy the `backup\media` folder's files into `media` (in a 2-PC shop the admin PC's `%APPDATA%\POSCraft-Lite\media` has the same photos).
+5. Start the register again. Sales after the backup are gone; 2-PC: restoring the main register makes the admin PC fetch everything from it again (menu changes made on the admin PC after the backup can go back too).
 </details>
 
 <details>

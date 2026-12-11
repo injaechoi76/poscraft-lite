@@ -2,7 +2,8 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { fsyncFile } from './restore.js';
 import path from 'node:path';
 import {
   DEFAULT_ADS_CONFIG,
@@ -1402,6 +1403,39 @@ export function clearSampleCatalog(opened: OpenedLiteDb): SampleCatalogCounts {
 export interface BackupRunResult {
   backupFile: string;
   prunedFiles: string[];
+  /** 이번에 백업 폴더 media 로 새로 복사한 사진 · 광고 파일 수 */
+  mediaCopied: number;
+}
+
+/**
+ * fromDir 의 파일 가운데 toDir 에 아직 없는 것만 복사한다 (임시 이름 → fsync → 이름 바꾸기). 복사한 수를 돌려준다.
+ * 올린 사진 · 광고 이름은 upload-<시각>-<무작위> 라 같은 이름이면 같은 내용이다 — 다시 복사하지 않는다(원본 POS backup.mjs 와 같음).
+ */
+function copyNewFiles(fromDir: string, toDir: string): number {
+  if (!existsSync(fromDir)) return 0;
+  let copied = 0;
+  for (const name of readdirSync(fromDir)) {
+    if (name.endsWith('.pending')) continue;
+    const src = path.join(fromDir, name);
+    const dst = path.join(toDir, name);
+    if (existsSync(dst) || !statSync(src).isFile()) continue;
+    mkdirSync(toDir, { recursive: true });
+    const tmp = `${dst}.pending`;
+    try {
+      copyFileSync(src, tmp);
+      fsyncFile(tmp);
+      renameSync(tmp, dst);
+      copied += 1;
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  }
+  return copied;
+}
+
+/** 백업 폴더의 media 에서 지금 media 에 없는 파일만 채운다 (복원 때 — 지금 있는 파일은 지우지도 덮지도 않는다) */
+export function restoreBackupMedia(backupDir: string, mediaDir: string): number {
+  return copyNewFiles(path.join(backupDir, 'media'), mediaDir);
 }
 
 export async function runAutoBackupAndPrune(
@@ -1409,6 +1443,8 @@ export async function runAutoBackupAndPrune(
   backupDir: string,
   retentionDays: 15 | 30,
   nowMs: number = Date.now(),
+  /** 사진 · 광고 폴더(DB 옆 media). 주면 백업 폴더의 media 에 새 파일만 복사한다 */
+  mediaDir?: string | null,
 ): Promise<BackupRunResult> {
   mkdirSync(backupDir, { recursive: true });
   const stamp = new Date(nowMs).toISOString().replace(/[:.]/g, '-');
@@ -1418,6 +1454,8 @@ export async function runAutoBackupAndPrune(
   const pendingFile = `${backupFile}.pending`;
   try {
     opened.sqlite.exec(`VACUUM INTO '${pendingFile.replace(/'/g, "''")}'`);
+    // 디스크에 내린 뒤에 이름을 바꾼다 — 전원이 나가도 빈 파일이 정식 이름이 되지 않게(원본 POS backup.mjs 와 같은 순서)
+    fsyncFile(pendingFile);
     renameSync(pendingFile, backupFile);
   } catch (error) {
     try {
@@ -1451,5 +1489,9 @@ export async function runAutoBackupAndPrune(
     }
   }
 
-  return { backupFile, prunedFiles };
+  // 사진 · 광고는 DB 밖(media)에 있어 VACUUM INTO 에 들어가지 않는다 — 백업 폴더 media 에 새 파일만 더한다.
+  // 이 폴더는 보관 기간으로 지우지 않는다: 남아 있는 어느 백업이 가리키는 파일일 수 있다(원본 POS 와 같음)
+  const mediaCopied = mediaDir ? copyNewFiles(mediaDir, path.join(backupDir, 'media')) : 0;
+
+  return { backupFile, prunedFiles, mediaCopied };
 }

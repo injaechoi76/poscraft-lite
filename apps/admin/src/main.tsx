@@ -13,6 +13,7 @@ import { ReportsSection, SettingsSection } from './SettingsReportsBackupSections
 import { TwoPcBanner } from './TwoPcSyncCard';
 import { NetworkChangeBanner } from './NetworkChangeBanner';
 import { SetupWizard } from './SetupWizard';
+import { RestoreBackupModal } from './RestoreBackupModal';
 import { t } from './i18n';
 import './styles.css';
 
@@ -35,6 +36,7 @@ function AdminApp() {
   const [lang, setLang] = useState<UiLang>('ko');
   const [activeNav, setActiveNav] = useState<AdminNavId>('dashboard');
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [backupDirInput, setBackupDirInput] = useState('./backup');
   const [runningBackup, setRunningBackup] = useState(false);
   const [lastBackupFile, setLastBackupFile] = useState<string | null>(null);
@@ -291,6 +293,8 @@ function AdminApp() {
           </div>
         )}
 
+        {showRestoreModal && <RestoreBackupModal lang={lang} onClose={() => setShowRestoreModal(false)} />}
+
         {showBackupModal && (
           <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4">
@@ -348,6 +352,17 @@ function AdminApp() {
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-semibold break-all">
 {t('main.lastBackupDone', lang, { file: lastBackupFile })}
                 </div>
+              )}
+
+              {/* 백업에서 되돌리기 — 점주만 (허브가 메인 PC · 점주 세션 · 점주 PIN 을 다시 확인한다) */}
+              {adminUser?.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowRestoreModal(true)}
+                  className="w-full py-2 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-xs font-extrabold text-rose-700"
+                >
+                  ♻️ {t('rst.open', lang)}
+                </button>
               )}
 
               <div className="flex justify-end gap-2 pt-2">

@@ -11,9 +11,10 @@
 //   POS_LITE_PORT              허브 포트 (기본 4110)
 //   POS_LITE_DEFAULT_COUNTRY   KR | ID — DB가 비어 있는 첫 실행에만 적용 (기본 KR)
 //   POS_LITE_ROLE              ALL_IN_ONE | MAIN_POS_ONLY | ADMIN_DB_ONLY — 2-PC 분리 동기화 역할 (기본 ALL_IN_ONE, docs/03-two-pc-sync.md)
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initializeStoreIfEmpty, openLiteDb } from '../packages/db/dist/index.js';
+import { applyPendingRestore, initializeStoreIfEmpty, openLiteDb } from '../packages/db/dist/index.js';
 import { startLiteHubServer } from '../packages/hub-server/dist/index.js';
 
 async function main() {
@@ -37,6 +38,17 @@ async function main() {
     process.exit(1);
   }
 
+  // 관리자 웹 [복원]이 준비한 백업이 있으면 DB 를 열기 전에 바꾼다 (계산대 설치본 apps/pos/src/main/index.ts 와 같은 순서)
+  try {
+    const restored = applyPendingRestore(dbPath);
+    if (restored) console.log(`[restore] ${restored.applied ? 'applied' : `skipped (${restored.reason})`} ${restored.sourceFile ?? ''}`);
+  } catch (e) {
+    if (!existsSync(dbPath)) {
+      console.error(`[restore] failed and the database file is missing — not creating a new one: ${e instanceof Error ? e.message : e}`);
+      process.exit(1);
+    }
+    console.error('[restore] failed before opening the database', e);
+  }
   const openedDb = openLiteDb(dbPath);
   const createdNow = initializeStoreIfEmpty(openedDb, {
     storeName: 'POSCraft Lite Store',

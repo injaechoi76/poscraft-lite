@@ -72,6 +72,7 @@ import {
   readSyncState,
   receiptStoreInfo,
   runAutoBackupAndPrune,
+  consumeRestoreResult,
   storeSettings,
   syncKTteokCatalogForCountry,
   writePerPcPaymentKey,
@@ -85,6 +86,7 @@ import { registerTabletSetup } from './tablet-setup.js';
 import { DeviceKioskStatusSchema, KioskAckSchema, registerDeviceKiosk } from './device-kiosk.js';
 import { registerTwoPcSync, type InstallRole, type TwoPcSyncContext } from './two-pc-sync.js';
 import { registerStoreSetup } from './store-setup.js';
+import { registerBackupRestore } from './backup-restore.js';
 import { installRequestLanguage, reqText } from './request-lang.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -416,6 +418,8 @@ export interface HubServerOptions {
   usbPrintHandler?: UsbPrintHandler;
   /** 이 PC(허브를 띄운 계산대)에 설치된 Windows 프린터 이름 — Electron 설치본만 준다. 없으면 계산대 프린터 설정에서 이름을 직접 적는다 */
   listUsbPrinters?: () => Promise<{ name: string }[]>;
+  /** 관리자 웹 [복원]이 백업을 준비한 뒤 부른다 — Electron 설치본은 계산대 프로그램을 다시 켠다(켜질 때 바꾼다) */
+  onRestoreStaged?: () => void;
 }
 
 export interface RunningHubServer {
@@ -814,6 +818,32 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
   };
 
   const persistentHubUid = ensurePersistentHubUid();
+
+  // 관리자 웹 [복원]: 계산대 프로그램이 켜질 때 바꾼 결과(바꿈 · 바꾸지 않음)를 감사 기록으로 남긴다 (@poscraft-lite/db applyPendingRestore)
+  if (opts.openedDb.dbPath !== ':memory:') {
+    const restored = consumeRestoreResult(opts.openedDb.dbPath);
+    if (restored) {
+      const lang = domain.dataLang();
+      const vars = {
+        file: restored.sourceFile ?? '-',
+        actor: restored.requestedBy ?? '-',
+        receipts: String(restored.lost?.receipts ?? 0),
+        refunds: String(restored.lost?.refunds ?? 0),
+      };
+      domain.recordAudit({
+        category: 'SETTINGS',
+        actionCode: restored.applied ? 'RESTORE' : 'RESTORE_SKIPPED',
+        source: 'SYSTEM',
+        targetId: restored.sourceFile,
+        summary: serverText(
+          restored.applied ? 'audit.restoreApplied' : restored.reason === 'STALE' ? 'audit.restoreSkippedStale' : 'audit.restoreSkippedDamaged',
+          lang,
+          vars,
+        ),
+        after: restored,
+      });
+    }
+  }
 
   // 백업 폴더: 비어 있거나 상대 경로(기본값 './backup' 포함)면 실행 위치(cwd)가 아니라 DB 파일 옆을 기준으로 한다.
   // 설치본의 cwd 는 쓰기 권한이 없는 설치 폴더일 수 있고, 개발 중에는 저장소 루트에 backup/ 이 생겼다.
@@ -1566,7 +1596,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     if (opts.openedDb.dbPath && targetDir) {
       const s = domain.getSettings();
       const retention = s.backupRetentionDays === 15 ? 15 : 30;
-      void runAutoBackupAndPrune(opts.openedDb, targetDir, retention).then(
+      void runAutoBackupAndPrune(opts.openedDb, targetDir, retention, Date.now(), userMediaDir).then(
         (r) => recordBackup('AUTO', r, null),
         (err) => recordBackup('AUTO', null, err),
       );
@@ -3164,7 +3194,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     if (!targetDir) return reply.code(409).send({ code: 'BACKUP_NEEDS_FILE_DB', message: reqText(req, 'hub.backupNeedsFileDb') });
     const retention = s.backupRetentionDays === 15 ? 15 : 30;
     try {
-      const r = await runAutoBackupAndPrune(opts.openedDb, targetDir, retention);
+      const r = await runAutoBackupAndPrune(opts.openedDb, targetDir, retention, Date.now(), userMediaDir);
       recordBackup('MANUAL', r, null);
       return r;
     } catch (err) {
@@ -3187,6 +3217,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     resolveAdminUser: (req) => adminAuth.resolveAdminUser(req),
     isMainPcRequest,
     backupDir: resolveBackupDir,
+    mediaDir: () => userMediaDir,
     broadcast,
     notifySettingsChanged: () => {
       const s = domain.getSettings();
@@ -3196,6 +3227,18 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
       });
     },
     clearApprovals: () => approvalQueue.clear(),
+  });
+
+  registerBackupRestore(app, {
+    openedDb: opts.openedDb,
+    domain,
+    authenticatePin: (empNo, pin) => adminAuth.authenticatePin(empNo, pin),
+    resolveAdminUser: (req) => adminAuth.resolveAdminUser(req),
+    isMainPcRequest,
+    backupDir: resolveBackupDir,
+    mediaDir: () => userMediaDir,
+    hubUid: () => persistentHubUid,
+    ...(opts.onRestoreStaged ? { onRestoreStaged: opts.onRestoreStaged } : {}),
   });
 
   const externalAccess = registerExternalAccess(app, {

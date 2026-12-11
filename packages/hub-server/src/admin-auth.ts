@@ -149,6 +149,10 @@ const PROTECTED_ROUTES: Record<string, 'ANY' | string | string[]> = {
   'GET /api/network-info': 'ANY',
   'POST /api/payments/terminal/ping': 'settings',
   'POST /api/backup/run': 'ANY',
+  // 백업에서 되돌리기 — 로그인만 여기서 보고, 메인 PC · 점주(매장주) 세션 · 점주 PIN 은 backup-restore.ts 가 확인한다 (점주만 되므로 [설정] 권한보다 좁다)
+  'GET /api/backup/list': 'ANY',
+  'POST /api/backup/restore/preview': 'ANY',
+  'POST /api/backup/restore': 'ANY',
   // 2-PC 연결 (관리자 PC 쪽 — 메인 쪽 페어링·해제는 PIN 으로 확인한다)
   'POST /api/sync/discover': 'settings',
   'POST /api/sync/connect': 'settings',

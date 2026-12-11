@@ -174,7 +174,21 @@ Jika barang yang diretur dibayar dengan kartu, seluruh pembayaran kartu itu diba
 <details>
 <summary><b>Data toko di mana, dan backup-nya?</b></summary>
 
-Di file SQLite dalam `%APPDATA%\POSCraft-Lite` di PC toko. Pilih folder backup (USB, folder sinkron, dll.) di admin web, backup berjalan otomatis, dan backup lebih dari 15 atau 30 hari dihapus sendiri.
+Di file SQLite dalam `%APPDATA%\POSCraft-Lite` di PC toko (PC admin + DB pada 2-PC memakai `poscraft-lite-admin.sqlite`). Foto dan video iklan yang diunggah ada di folder `media` di sebelahnya.
+
+**Backup** — backup dibuat otomatis setiap kali hari ditutup, bersama foto dan iklan baru; [Jalankan backup sekarang] di jendela [Pengaturan backup otomatis] admin web bisa dipakai kapan saja. Backup lebih dari 15 atau 30 hari dihapus sendiri. **Simpan folder backup di perangkat di luar PC toko** (USB, folder sinkron seperti OneDrive) — folder `backup` bawaan ada di disk yang sama, jadi jika disk rusak backup ikut hilang.
+
+**Pulihkan di admin web** — di PC kasir utama, masuk sebagai pemilik toko, buka [Pengaturan backup otomatis] (kiri bawah) → [Pulihkan dari cadangan…], pilih backup, periksa apa yang akan hilang (penjualan dan retur setelah waktu itu, serta peringatan jika nomor struk di hari usaha yang sama akan dipakai lagi), lalu masukkan nomor karyawan dan PIN pemilik. Hari harus sudah ditutup dan tautan 2-PC harus dilepas dulu. Data saat ini dicadangkan dulu, foto dan iklan yang hilang disalin kembali, lalu program kasir dibuka ulang untuk beralih (DB lama disimpan di folder `before-restore-<waktu>`).
+
+**Memulihkan secara manual** (hanya jika program tidak mau terbuka):
+
+**Pindahkan `poscraft-lite.sqlite` bersama `poscraft-lite.sqlite-wal` dan `poscraft-lite.sqlite-shm` — selalu ketiganya.** Jika hanya file utama yang diganti dan `-wal` / `-shm` lama tertinggal, SQLite menerapkan ulang perubahan lama di atas backup dan pemulihan batal tanpa peringatan (DB tetap tampak sehat).
+
+1. Tutup program kasir sepenuhnya (tidak ada `POSCraft-Lite.exe` di Task Manager).
+2. Buka `%APPDATA%\POSCraft-Lite` di File Explorer dan pindahkan ketiga file itu ke folder lain (simpan — jangan dihapus).
+3. Salin backup `poscraft-lite-backup-<waktu>.sqlite` ke sana dan ganti namanya menjadi `poscraft-lite.sqlite`. Pastikan tidak ada file `-wal` / `-shm` tersisa.
+4. Di PC baru, salin juga isi `backup\media` ke `media` (di toko 2-PC, `%APPDATA%\POSCraft-Lite\media` di PC admin juga berisi foto yang sama).
+5. Nyalakan kasir lagi. Penjualan setelah backup hilang; 2-PC: memulihkan kasir utama membuat PC admin mengambil ulang semua data darinya (perubahan menu di PC admin setelah backup juga bisa ikut kembali).
 </details>
 
 <details>
