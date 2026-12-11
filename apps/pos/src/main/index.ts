@@ -28,6 +28,7 @@ import { CustomerDisplayController } from './customer-display.js';
 import { prepareDatabaseBeforeOpen } from './restore-startup.js';
 import { isCustomerDisplayRole } from './customer-display-rules.js';
 import { resolveRendererIndexHtml } from './renderer-entry.js';
+import { quitAfterHubClosed } from './shutdown.js';
 
 // 원본 POS(%APPDATA%\POS)와 절대 섞이지 않도록 POSCraft-Lite 전용 데이터 폴더 사용
 app.setName('POSCraft-Lite');
@@ -421,7 +422,7 @@ async function createWindows() {
 app.whenReady().then(() => void createWindows());
 
 app.on('window-all-closed', () => {
-  void hub?.close().finally(() => {
+  quitAfterHubClosed(hub, () => {
     if (process.platform !== 'darwin') app.quit();
   });
 });
