@@ -174,7 +174,7 @@ export function TabletSetupCard({ lang, tables, onToast }: { lang: UiLang; table
                 <select value={kdsRole} onChange={(e) => setKdsRole(e.target.value)} className={inputCls}>
                   {KDS_ROLES.map((r) => (
                     <option key={r} value={r}>
-                      {r}
+                      {t(`kds.role.${r}`)}
                     </option>
                   ))}
                 </select>

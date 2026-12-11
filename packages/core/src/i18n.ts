@@ -169,11 +169,11 @@ export const CORE_DICT = {
     ja: '受取呼出モニター',
   },
   'kds.role.MONITOR': {
-    id: 'Monitor Utama',
+    id: 'Monitor keseluruhan',
     ko: '전체 모니터',
-    en: 'All-Status Monitor',
-    zh: '全店总览屏',
-    ja: '全体状況モニター',
+    en: 'Overview monitor',
+    zh: '总览屏',
+    ja: '全体モニター',
   },
   'admin.nav.dashboard': {
     id: 'Ringkasan Hari Ini',

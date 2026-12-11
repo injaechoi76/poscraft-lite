@@ -173,11 +173,11 @@ export const ADMIN_CATALOG_DICT = {
     ja: '正常稼働',
   },
   'cat.dashDevHint': {
-    ko: '보조계산대 · KDS 4종(주방/서빙/픽업/전체) · 테이블오더 기기가 실행되면 무설정 자동 검색으로 이곳에 표시됩니다.',
-    en: 'Once the secondary counter, the 4 KDS types (kitchen/serving/pickup/overview) and table-order devices start, they appear here automatically with no setup.',
-    id: 'Setelah kasir pendukung, 4 jenis KDS (dapur/saji/pickup/monitor penuh), dan perangkat table order berjalan, semuanya muncul di sini otomatis tanpa pengaturan.',
-    zh: '副收银台、4 种 KDS（后厨/上菜/取餐/总览）和桌边点餐设备启动后，无需设置即可自动发现并显示在此处。',
-    ja: 'サブレジ・KDS 4種（厨房/配膳/ピックアップ/全体）・テーブルオーダー端末を起動すると、設定不要の自動検索でここに表示されます。',
+    ko: '보조계산대 · KDS 4종(주방/서빙/픽업/전체 모니터) · 테이블오더 기기가 실행되면 무설정 자동 검색으로 이곳에 표시됩니다.',
+    en: 'Once the secondary counter, the 4 KDS types (kitchen/serving/pickup/overview monitor) and table-order devices start, they appear here automatically with no setup.',
+    id: 'Setelah kasir pendukung, 4 jenis KDS (dapur/saji/pickup/monitor keseluruhan), dan perangkat table order berjalan, semuanya muncul di sini otomatis tanpa pengaturan.',
+    zh: '副收银台、4 种 KDS（后厨/上菜/取餐/总览屏）和桌边点餐设备启动后，无需设置即可自动发现并显示在此处。',
+    ja: 'サブレジ・KDS 4種（厨房/配膳/ピックアップ/全体モニター）・テーブルオーダー端末を起動すると、設定不要の自動検索でここに表示されます。',
   },
   'cat.optItemsDefault': {
     ko: '기본:0, 점보:1200',

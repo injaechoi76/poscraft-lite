@@ -336,7 +336,7 @@ export function TabletManager({ lang, onClose, onToast }: { lang: UiLang; onClos
                         <select value={kdsRole} onChange={(e) => setKdsRole(e.target.value)} className={inputCls}>
                           {KDS_ROLES.map((r) => (
                             <option key={r} value={r}>
-                              {r}
+                              {t(`kds.role.${r}`)}
                             </option>
                           ))}
                         </select>
