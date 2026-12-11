@@ -99,6 +99,9 @@ function TableOrderApp() {
   const [historyData, setHistoryData] = useState<TableOrderHistoryDto | null>(null);
   const [dutchPeople, setDutchPeople] = useState(2);
   const [showCallModal, setShowCallModal] = useState(false);
+  // 직원 호출을 보내는 중에는 다시 보내지 않는다 (두 번 누르면 계산대에 호출이 두 번 갔다 — 원본 POS 5d781ff6)
+  const callSendingRef = useRef(false);
+  const [callSending, setCallSending] = useState(false);
   // 관리자 화면: 테이블 칩을 5번 누르거나 3초 누르면 PIN 창 → 통과하면 관리자 화면 (한 번 눌러서는 아무 일도 없다)
   const [adminStage, setAdminStage] = useState<'closed' | 'pin' | 'open'>('closed');
   const adminGesture = useAdminGesture(() => setAdminStage((cur) => (cur === 'closed' ? 'pin' : cur)));
@@ -1661,14 +1664,26 @@ function TableOrderApp() {
                   <button
                     key={key}
                     type="button"
+                    disabled={callSending}
                     onClick={async () => {
-                      // 화면에는 손님 언어로, 서버(직원 화면)로는 매장 기본 언어로 보낸다
-                      const baseLang = getLanguageOrderForCountry(boot.country)[0] ?? getStoreBaseLang();
-                      await tableOrderApi.callStaff(tableId, currentTableLabel, t(key, baseLang));
-                      setShowCallModal(false);
-                      notify(t('call.sent', lang, { item: t(key, lang) }));
+                      if (callSendingRef.current) return;
+                      callSendingRef.current = true;
+                      setCallSending(true);
+                      try {
+                        // 화면에는 손님 언어로, 서버(직원 화면)로는 매장 기본 언어로 보낸다
+                        const baseLang = getLanguageOrderForCountry(boot.country)[0] ?? getStoreBaseLang();
+                        await tableOrderApi.callStaff(tableId, currentTableLabel, t(key, baseLang));
+                        setShowCallModal(false);
+                        notify(t('call.sent', lang, { item: t(key, lang) }));
+                      } catch (e) {
+                        // 실패를 성공처럼 두지 않는다 — 끊김(네트워크 오류 · 허브 없음)이면 끊김 안내, 그 밖에는 계산대가 보낸 이유
+                        notify(e instanceof TypeError ? t('err.hubOfflineCall', lang) : (e as Error).message);
+                      } finally {
+                        callSendingRef.current = false;
+                        setCallSending(false);
+                      }
                     }}
-                    className={`p-5 rounded-2xl bg-stone-950 hover:bg-amber-500 hover:text-stone-950 border border-stone-800 text-base font-extrabold transition ${
+                    className={`p-5 rounded-2xl bg-stone-950 hover:bg-amber-500 hover:text-stone-950 border border-stone-800 text-base font-extrabold transition disabled:opacity-50 ${
                       key === 'call.staff' ? 'col-span-2' : ''
                     }`}
                   >

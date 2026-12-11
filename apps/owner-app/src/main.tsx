@@ -7,6 +7,7 @@ import { QrScanner } from './QrScanner';
 import { TabletManager } from './TabletManager';
 import { alertKey, clockTime, loadSeenAlerts, pruneSeenAlerts, saveSeenAlerts, shortDateTime, unseenAlertCount } from './alerts';
 import { useAppUpdate } from './app-update';
+import { createBootstrapRefresher, targetInputAfterRefresh } from './refresh';
 import { OWNER_SESSION_ENDED_EVENT, ownerApi, setApiLang, type OwnerAuthUser, type OwnerBootstrapDto } from './api';
 import { t } from './i18n';
 import { biometricAvailable, startApprovalWatch, stopApprovalWatch, verifyBiometric, type WatchTexts } from './owner-native';
@@ -145,17 +146,26 @@ function OwnerApp() {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   };
 
-  const refreshData = useCallback(async () => {
-    try {
-      const data = await ownerApi.loadBootstrap();
-      setBoot(data);
-      setTargetInput(String(data.status.prefs.monthlySalesTarget));
-      setOfflineLastSync(null);
-    } catch {
-      // docs/18 §5 원칙 5: 오프라인이면 거짓 0 대신 마지막 수신 값 + 시각 유지
-      setOfflineLastSync(clockTime(new Date()));
-    }
-  }, []);
+  // 월 목표를 고치는 중이면 다시 읽어도 입력을 지우지 않는다 (저장하면 다시 허브 값을 따른다)
+  const targetEditingRef = useRef(false);
+  const goalSaveLock = useRef(false);
+  const [savingGoal, setSavingGoal] = useState(false);
+
+  // 허브 방송마다 다시 읽되 한 번에 하나만 — 늦게 온 옛 응답이 새 값을 덮지 않는다 (원본 POS 436c1459 · 97da60ff)
+  const refreshData = useMemo(
+    () =>
+      createBootstrapRefresher(
+        () => ownerApi.loadBootstrap(),
+        (data) => {
+          setBoot(data);
+          setTargetInput((cur) => targetInputAfterRefresh(cur, data.status.prefs.monthlySalesTarget, targetEditingRef.current));
+          setOfflineLastSync(null);
+        },
+        // docs/18 §5 원칙 5: 오프라인이면 거짓 0 대신 마지막 수신 값 + 시각 유지
+        () => setOfflineLastSync(clockTime(new Date())),
+      ),
+    [],
+  );
 
   useEffect(() => {
     if (!user) return;
@@ -1086,20 +1096,36 @@ function OwnerApp() {
                   <input
                     type="number"
                     value={targetInput}
-                    onChange={(e) => setTargetInput(e.target.value)}
+                    onChange={(e) => {
+                      targetEditingRef.current = true;
+                      setTargetInput(e.target.value);
+                    }}
                     className="flex-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 font-mono font-bold"
                   />
                   <button
                     type="button"
+                    disabled={savingGoal}
                     onClick={async () => {
-                      await ownerApi.saveOwnerPrefs({
-                        ...boot.status.prefs,
-                        monthlySalesTarget: Math.max(0, Math.trunc(Number(targetInput) || 0)),
-                      });
-                      notify(t('store.goalSaved', lang));
-                      await refreshData();
+                      // 저장 중 다시 누름 무시 · 실패하면 허브가 보낸 이유를 알린다 (예전에는 실패해도 알림이 없었다)
+                      if (goalSaveLock.current) return;
+                      goalSaveLock.current = true;
+                      setSavingGoal(true);
+                      try {
+                        await ownerApi.saveOwnerPrefs({
+                          ...boot.status.prefs,
+                          monthlySalesTarget: Math.max(0, Math.trunc(Number(targetInput) || 0)),
+                        });
+                        targetEditingRef.current = false;
+                        notify(t('store.goalSaved', lang));
+                        await refreshData();
+                      } catch (e) {
+                        notify((e as Error).message);
+                      } finally {
+                        goalSaveLock.current = false;
+                        setSavingGoal(false);
+                      }
                     }}
-                    className="min-h-11 px-4 rounded-xl bg-emerald-500 text-slate-950 font-extrabold"
+                    className="min-h-11 px-4 rounded-xl bg-emerald-500 text-slate-950 font-extrabold disabled:opacity-50"
                   >
                     {t('store.saveGoal', lang)}
                   </button>

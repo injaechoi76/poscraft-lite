@@ -1026,6 +1026,20 @@ export const ADMIN_CATALOG_DICT = {
     zh: '（已修改）',
     ja: '（変更あり）',
   },
+  'tbl.changedElsewhere': {
+    ko: '다른 곳에서 테이블이 바뀌었습니다 — 저장하거나 [다시 읽기]',
+    en: 'Tables were changed elsewhere — save, or [Reload]',
+    id: 'Meja diubah di tempat lain — simpan, atau [Muat ulang]',
+    zh: '桌台已在其他地方更改 — 请保存，或[重新读取]',
+    ja: '別の場所でテーブルが変更されました — 保存するか[再読み込み]',
+  },
+  'tbl.reloadLayout': {
+    ko: '다시 읽기',
+    en: 'Reload',
+    id: 'Muat ulang',
+    zh: '重新读取',
+    ja: '再読み込み',
+  },
   'tbl.newZonePh': {
     ko: '새 구역명(예: 테라스)',
     en: 'New zone name (e.g. Terrace)',

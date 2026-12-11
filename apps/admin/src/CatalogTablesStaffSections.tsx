@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PRODUCT_LABELS,
   PRODUCT_TILE_COLORS,
@@ -22,6 +22,7 @@ import {
   type ProductImageDto,
 } from './api';
 import { t } from './i18n';
+import { runExclusive, type InFlightLock } from './in-flight';
 
 // ============================================================================
 // 1. 오늘 현황 대시보드 (Today Overview + 3 Stations Live Status)
@@ -180,6 +181,9 @@ export function CatalogSection({
 }) {
   const profile = getCountryProfile(boot.settings.country);
   const [subTab, setSubTab] = useState<'LIST' | 'MASTER' | 'CATEGORIES' | 'OPTIONS' | 'SOLDOUT' | 'DISCOUNTS'>('LIST');
+  // 상품 · 카테고리 · 옵션 그룹 저장은 요청 중 다시 누르면 무시한다 (새로 만들 때 두 개가 생기지 않게)
+  const saveLock = useRef<InFlightLock>({ running: false });
+  const [saving, setSaving] = useState(false);
 
   // --- 목록 필터 ---
   const [catFilter, setCatFilter] = useState('ALL');
@@ -921,8 +925,9 @@ export function CatalogSection({
           <div className="flex justify-end pt-2">
             <button
               type="button"
-              onClick={() => void handleSaveProduct()}
-              className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold shadow"
+              disabled={saving}
+              onClick={() => void runExclusive(saveLock.current, handleSaveProduct, onToast, setSaving)}
+              className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold shadow disabled:opacity-50"
             >
               {editingProdId ? t('cat.saveProduct', lang) : t('cat.addProduct', lang)}
             </button>
@@ -988,8 +993,9 @@ export function CatalogSection({
             </div>
             <button
               type="button"
-              onClick={() => void handleSaveCategory()}
-              className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
+              disabled={saving}
+              onClick={() => void runExclusive(saveLock.current, handleSaveCategory, onToast, setSaving)}
+              className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold disabled:opacity-50"
             >
               {t('cat.saveCat', lang)}
             </button>
@@ -1138,8 +1144,9 @@ export function CatalogSection({
               </button>
               <button
                 type="button"
-                onClick={() => void handleSaveOptionGroup()}
-                className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
+                disabled={saving}
+                onClick={() => void runExclusive(saveLock.current, handleSaveOptionGroup, onToast, setSaving)}
+                className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold disabled:opacity-50"
               >
                 {t('cat.save', lang)}
               </button>

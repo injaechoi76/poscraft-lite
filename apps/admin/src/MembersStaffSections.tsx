@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   POS_PERMISSIONS,
   coreLabel,
@@ -19,6 +19,7 @@ import {
   type RoleDto,
 } from './api';
 import { t } from './i18n';
+import { runExclusive, type InFlightLock } from './in-flight';
 
 const ADMIN_MENU_PERM_OPTIONS = [
   { id: 'dashboard', labelKey: 'stf.menuDashboard' },
@@ -49,6 +50,9 @@ export function MembersSection({
 }) {
   const profile = getCountryProfile(boot.settings.country);
   const [subTab, setSubTab] = useState<'LIST' | 'POLICY' | 'CONSENT'>('LIST');
+  // 회원 등록은 요청 중 다시 누르면 무시한다 (같은 회원이 두 번 등록되지 않게)
+  const saveLock = useRef<InFlightLock>({ running: false });
+  const [saving, setSaving] = useState(false);
 
   const [query, setQuery] = useState('');
   const [gradeFilter, setGradeFilter] = useState('ALL');
@@ -253,8 +257,9 @@ export function MembersSection({
               />
               <button
                 type="button"
-                onClick={() => void handleRegisterMember()}
-                className="rounded-lg bg-emerald-600 text-white text-xs font-extrabold"
+                disabled={saving}
+                onClick={() => void runExclusive(saveLock.current, handleRegisterMember, onToast, setSaving)}
+                className="rounded-lg bg-emerald-600 text-white text-xs font-extrabold disabled:opacity-50"
               >
                 {t('mem.register', lang)}
               </button>
@@ -616,6 +621,9 @@ export function StaffSection({
   onToast: (m: string) => void;
 }) {
   const [subTab, setSubTab] = useState<'EMPLOYEES' | 'ROLES' | 'ATTENDANCE' | 'AUDIT'>('EMPLOYEES');
+  // 사원 저장은 요청 중 다시 누르면 무시한다 (새 사원이 두 번 생기지 않게)
+  const saveLock = useRef<InFlightLock>({ running: false });
+  const [saving, setSaving] = useState(false);
 
   // --- 사원 폼 ---
   const [editEmpId, setEditEmpId] = useState<string | undefined>(undefined);
@@ -793,8 +801,9 @@ export function StaffSection({
                 </select>
                 <button
                   type="button"
-                  onClick={() => void handleSaveEmployee()}
-                  className="flex-1 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
+                  disabled={saving}
+                  onClick={() => void runExclusive(saveLock.current, handleSaveEmployee, onToast, setSaving)}
+                  className="flex-1 rounded-xl bg-emerald-600 text-white text-xs font-extrabold disabled:opacity-50"
                 >
                   {t('stf.save', lang)}
                 </button>

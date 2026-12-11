@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   coreLabel,
   evaluateTablePaymentModules,
@@ -15,6 +15,8 @@ import {
 } from '@poscraft-lite/core';
 import { adminApi, type AdminBootstrapPayload, type DiningTableDto } from './api';
 import { t } from './i18n';
+import { runExclusive, type InFlightLock } from './in-flight';
+import { tableSetSignature } from './table-layout-sync';
 
 type TableShapeKind = 'RECT' | 'ROUND' | 'WIDE' | 'TALL';
 
@@ -228,12 +230,30 @@ export function TablesSection({
   const [urgentText, setUrgentText] = useState(parsedCfg.urgentBannerText);
   const [bulkCount, setBulkCount] = useState('4');
 
-  useEffect(() => {
+  // 배치를 마지막으로 채운 테이블 목록의 표시 · 다른 곳에서 테이블이 바뀌었는지 · [새 구역] 처리 중 잠금
+  const appliedTablesSig = useRef(tableSetSignature(boot.tables));
+  const [tablesChangedElsewhere, setTablesChangedElsewhere] = useState(false);
+  const zoneLock = useRef<InFlightLock>({ running: false });
+  const [addingZone, setAddingZone] = useState(false);
+
+  const reloadLayoutFromBoot = () => {
     setSlots(toSlotList(boot.tables, gridCols, gridRows, fixtures));
+    appliedTablesSig.current = tableSetSignature(boot.tables);
     setLayoutDirty(false);
+    setTablesChangedElsewhere(false);
     if (!zones.includes(activeZone) && zones[0]) {
       setActiveZone(zones[0]);
     }
+  };
+
+  useEffect(() => {
+    // 관리자 웹은 허브 방송이 오면 종류와 상관없이 다시 읽는다 — 저장하지 않은 배치가 있으면 덮지 않는다(원본 POS 4446526e).
+    // 다른 곳에서 테이블이 실제로 바뀐 때(추가 · 삭제 · 번호 · 구역)만 알림을 띄운다
+    if (layoutDirty) {
+      if (tableSetSignature(boot.tables) !== appliedTablesSig.current) setTablesChangedElsewhere(true);
+      return;
+    }
+    reloadLayoutFromBoot();
   }, [boot.tables]);
 
   const zoneTables = slots.filter((t) => t.zoneName === activeZone);
@@ -414,6 +434,25 @@ export function TablesSection({
     return true;
   };
 
+  // 새 구역: 저장하지 않은 배치를 먼저 저장한다 (다시 읽으면 끌어 옮긴 자리가 사라지지 않게)
+  const handleAddZone = async () => {
+    const zn = newZoneInput.trim();
+    if (!zn) return;
+    if (layoutDirty && !(await handleSaveFloorLayout())) return;
+    const nextNo = nextTableNo();
+    await adminApi.upsertTable({
+      zoneName: zn,
+      tableNo: nextNo,
+      label: String(nextNo),
+      seats: 4,
+      posX: 0,
+      posY: 1,
+    });
+    setNewZoneInput('');
+    setActiveZone(zn);
+    onChanged();
+  };
+
   const handleSaveTableOrderSettings = async () => {
     await adminApi.patchSettings({
       tableOrderConfigJson: JSON.stringify(buildNextConfigObject()),
@@ -452,6 +491,20 @@ export function TablesSection({
           </div>
         </div>
 
+        {/* 저장하지 않은 배치가 있는 동안 다른 곳에서 테이블이 바뀌었다 — 배치는 덮지 않고 알리기만 한다 */}
+        {tablesChangedElsewhere && (
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-800">
+            <span>{t('tbl.changedElsewhere', lang)}</span>
+            <button
+              type="button"
+              onClick={reloadLayoutFromBoot}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-extrabold"
+            >
+              {t('tbl.reloadLayout', lang)}
+            </button>
+          </div>
+        )}
+
         {/* 구역 탭 + 격자 크기 + 원클릭 자동 줄맞춤 프리셋 */}
         <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -480,23 +533,9 @@ export function TablesSection({
               />
               <button
                 type="button"
-                onClick={async () => {
-                  const zn = newZoneInput.trim();
-                  if (!zn) return;
-                  const nextNo = nextTableNo();
-                  await adminApi.upsertTable({
-                    zoneName: zn,
-                    tableNo: nextNo,
-                    label: String(nextNo),
-                    seats: 4,
-                    posX: 0,
-                    posY: 1,
-                  });
-                  setNewZoneInput('');
-                  setActiveZone(zn);
-                  onChanged();
-                }}
-                className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold"
+                disabled={addingZone}
+                onClick={() => void runExclusive(zoneLock.current, handleAddZone, onToast, setAddingZone)}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold disabled:opacity-50"
               >
                 {t('tbl.addZone', lang)}
               </button>
@@ -825,6 +864,8 @@ export function TablesSection({
                     return;
                   }
                   try {
+                    // 저장하지 않은 배치를 먼저 저장한다 (지운 뒤 다시 읽으면 끌어 옮긴 자리가 사라지지 않게)
+                    if (layoutDirty && !(await handleSaveFloorLayout())) return;
                     await adminApi.deleteTable(selectedSlot.tableId);
                     setSelectedTableId(null);
                     onChanged();
