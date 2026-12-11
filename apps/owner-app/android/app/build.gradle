@@ -19,8 +19,8 @@ android {
         applicationId "biz.poscraft.lite.boss"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1021905
-        versionName "0.1.4+20261211.2245"
+        versionCode 1021957
+        versionName "0.1.5+20261211.2337"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

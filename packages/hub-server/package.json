@@ -1,6 +1,6 @@
 {
   "name": "@poscraft-lite/hub-server",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "MIT",
   "author": "IJ Choi",
   "type": "module",
