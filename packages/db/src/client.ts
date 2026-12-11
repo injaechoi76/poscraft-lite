@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import {
   DEFAULT_ADS_CONFIG,
@@ -1413,13 +1413,33 @@ export async function runAutoBackupAndPrune(
   mkdirSync(backupDir, { recursive: true });
   const stamp = new Date(nowMs).toISOString().replace(/[:.]/g, '-');
   const backupFile = path.join(backupDir, `poscraft-lite-backup-${stamp}.sqlite`);
-  const escaped = backupFile.replace(/'/g, "''");
-  opened.sqlite.exec(`VACUUM INTO '${escaped}'`);
+  // 임시 이름에 끝까지 쓴 뒤에만 정식 이름을 붙인다 — 쓰는 중에 USB 를 뽑거나 전원이 나가도
+  // 반쯤 쓴 파일이 정상 백업과 같은 이름으로 남지 않는다(원본 POS 79ca4d4d)
+  const pendingFile = `${backupFile}.pending`;
+  try {
+    opened.sqlite.exec(`VACUUM INTO '${pendingFile.replace(/'/g, "''")}'`);
+    renameSync(pendingFile, backupFile);
+  } catch (error) {
+    try {
+      rmSync(pendingFile, { force: true });
+    } catch {
+      // 임시 파일을 못 지워도 원래 오류를 알린다 (남은 것은 다음 정리 때 지운다)
+    }
+    throw error;
+  }
 
   const cutoffMs = nowMs - retentionDays * 24 * 60 * 60 * 1000;
+  const pendingCutoffMs = nowMs - 24 * 60 * 60 * 1000;
   const prunedFiles: string[] = [];
   if (existsSync(backupDir)) {
     for (const name of readdirSync(backupDir)) {
+      // 지난 실행이 남긴 임시 파일(하루 넘은 것)만 지운다 — 정상 백업 정리 목록에는 넣지 않는다
+      if (name.startsWith('poscraft-lite-backup-') && name.endsWith('.sqlite.pending')) {
+        const pendingPath = path.join(backupDir, name);
+        const pst = statSync(pendingPath);
+        if (pst.isFile() && pst.mtimeMs < pendingCutoffMs) unlinkSync(pendingPath);
+        continue;
+      }
       if (!name.startsWith('poscraft-lite-backup-') || !name.endsWith('.sqlite')) continue;
       const fullPath = path.join(backupDir, name);
       if (path.resolve(fullPath) === path.resolve(backupFile)) continue;

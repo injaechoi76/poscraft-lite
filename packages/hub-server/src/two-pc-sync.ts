@@ -6,7 +6,7 @@
 import dgram from 'node:dgram';
 import os from 'node:os';
 import path from 'node:path';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -564,7 +564,20 @@ export function registerTwoPcSync(app: FastifyInstance, ctx: TwoPcSyncContext): 
     if (dir) {
       mkdirSync(dir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
-      await sqlite.backup(path.join(dir, `before-2pc-link-${stamp}.sqlite`));
+      // 임시 이름에 끝까지 쓴 뒤에만 정식 이름을 붙인다 (반쯤 쓴 백업이 정상 백업 이름으로 남지 않게)
+      const backupFile = path.join(dir, `before-2pc-link-${stamp}.sqlite`);
+      const pendingFile = `${backupFile}.pending`;
+      try {
+        await sqlite.backup(pendingFile);
+        renameSync(pendingFile, backupFile);
+      } catch (error) {
+        try {
+          rmSync(pendingFile, { force: true });
+        } catch {
+          // 임시 파일을 못 지워도 원래 오류를 알린다
+        }
+        throw error;
+      }
     }
     const now = new Date().toISOString();
     sqlite.transaction(() => {

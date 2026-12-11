@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import dgram from 'node:dgram';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1546,7 +1546,11 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
       error: result ? null : String((error as Error)?.message ?? error).slice(0, 300),
     };
     try {
-      if (backupStatusFile) writeFileSync(backupStatusFile, JSON.stringify(lastBackup, null, 2));
+      if (backupStatusFile) {
+        // 임시 이름에 다 쓴 뒤 바꿔 붙인다 — 쓰는 중에 꺼져도 예전 기록이 깨지지 않는다
+        writeFileSync(`${backupStatusFile}.pending`, JSON.stringify(lastBackup, null, 2));
+        renameSync(`${backupStatusFile}.pending`, backupStatusFile);
+      }
     } catch {
       // 상태 파일을 못 써도 화면 알림은 보낸다
     }
