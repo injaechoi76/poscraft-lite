@@ -90,6 +90,8 @@ import { registerBackupRestore } from './backup-restore.js';
 import { installRequestLanguage, reqText } from './request-lang.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+/** 이 허브 프로그램의 버전 — 허브 package.json (src · dist 모두 한 단계 위). 실행기가 버전을 넘기지 않으면 이 값을 알린다 */
+export const HUB_PACKAGE_VERSION: string = (JSON.parse(readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }).version;
 const BUILTIN_KTTEOK_PHOTOS_DIR = path.resolve(__dirname, '../../../assets/k-tteok-photos');
 
 /** 메인 허브(:4110)가 별도 웹 서버 없이 직접 서빙하는 웹 앱 마운트 경로 (LAN 태블릿·관리자 PC·스마트폰 공용) */
@@ -916,7 +918,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
       country: s.country,
       mainPosUrl: opts.advertisedMainUrl ?? `http://${advertisedIp}:${actualPort}`,
       adminUrl: opts.advertisedAdminUrl ?? null,
-      version: opts.version ?? '0.1.0',
+      version: opts.version ?? HUB_PACKAGE_VERSION,
       kdsRolesAvailable: [...KDS_ROLES],
       timestamp: new Date().toISOString(),
     };
@@ -1202,7 +1204,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
   app.get('/api/health', async () => ({
     status: 'ok',
     product: 'POSCraft Lite',
-    version: opts.version ?? '0.1.0',
+    version: opts.version ?? HUB_PACKAGE_VERSION,
   }));
 
   app.get('/api/discover', async () => {

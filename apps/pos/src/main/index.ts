@@ -287,6 +287,8 @@ async function createWindows() {
       host: '0.0.0.0',
       port: parsePortSetting(process.env.POS_LITE_PORT, defaultPort),
       enableUdpBeacon: role !== 'ADMIN_DB_ONLY',
+      // /api/health · 찾기 신호에 알리는 버전 = 설치본 버전
+      version: app.getVersion(),
       // 2-PC 분리면 메인 계산대 ↔ 관리자+DB 동기화가 켜진다 (docs/03-two-pc-sync.md)
       installRole: role,
       usbPrintHandler: electronUsbPrintHandler,
