@@ -87,6 +87,7 @@ import { DeviceKioskStatusSchema, KioskAckSchema, registerDeviceKiosk } from './
 import { registerTwoPcSync, type InstallRole, type TwoPcSyncContext } from './two-pc-sync.js';
 import { registerStoreSetup } from './store-setup.js';
 import { registerBackupRestore } from './backup-restore.js';
+import { isPrivateSourceAddress, logPublicBlocked, shouldAnswerDiscovery } from './network-guard.js';
 import { installRequestLanguage, reqText } from './request-lang.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -619,6 +620,14 @@ const SAFE_HOST_HEADER_PATTERN = /^[A-Za-z0-9._\-:[\]]+$/;
 
 export async function startLiteHubServer(opts: HubServerOptions): Promise<RunningHubServer> {
   const app = Fastify({ logger: false, bodyLimit: 10 * 1024 * 1024 });
+  // 공인 IP 에서 온 요청은 받지 않는다 — 매장 공유기 안(사설 대역) · VPN(100.64.0.0/10) · loopback(사장님앱 중계 포함)만.
+  // onRequest 라 /ws 업그레이드에도 걸린다. CORS 보다 먼저 등록해야 공인 IP 의 사전 요청(OPTIONS)에도 허용 헤더를 주지 않는다 (network-guard.ts)
+  app.addHook('onRequest', async (req, reply) => {
+    if (isPrivateSourceAddress(req.ip)) return;
+    logPublicBlocked(req.ip, `${req.method} ${req.url.split('?')[0] ?? ''}`);
+    return reply.code(403).send({ code: 'PUBLIC_NETWORK_BLOCKED', message: reqText(req, 'hub.publicNetworkBlocked') });
+  });
+
   await app.register(cors, {
     origin: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -958,8 +967,9 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
   checkNetworkChange();
   const networkWatchTimer = setInterval(checkNetworkChange, 30_000);
   networkWatchTimer.unref?.();
-  /** 화면(계산대 · 관리자 웹)에 보일 공유기 교체 알림 — 감지 뒤 24시간만 */
+  /** 화면(계산대 · 관리자 웹)에 보일 공유기 교체 알림 — 감지 뒤 24시간만. 관리자+DB PC 에는 띄우지 않는다(태블릿을 붙이는 PC 가 아니고, 노트북이면 오갈 때마다 바뀐다) */
   const networkChangeNotice = (port: number): NetworkChangeNotice | null => {
+    if (opts.installRole === 'ADMIN_DB_ONLY') return null;
     const c = networkState.change;
     if (!c || Date.now() - Date.parse(c.detectedAt) > NETWORK_CHANGE_NOTICE_MS) return null;
     return { ...c, hubUrls: detectStoreLanAdapters().map((a) => `http://${a.ipAddress}:${port}`) };
@@ -3294,7 +3304,8 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     udpSocket = dgram.createSocket('udp4');
     udpSocket.on('message', (msg, rinfo) => {
       const text = msg.toString('utf8').trim();
-      if (text === LITE_NETWORK_DEFAULTS.DISCOVERY_MAGIC || text.startsWith(LITE_NETWORK_DEFAULTS.DISCOVERY_MAGIC)) {
+      // 공인 IP 에서 온 찾기 신호에는 답하지 않는다 (매장 공유기 안 · VPN 만)
+      if (shouldAnswerDiscovery(text, rinfo.address)) {
         const resBuf = Buffer.from(JSON.stringify(buildBeacon(actualPort, lanIpForPeer(rinfo.address))), 'utf8');
         udpSocket?.send(resBuf, rinfo.port, rinfo.address);
       }

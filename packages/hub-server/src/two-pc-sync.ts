@@ -86,6 +86,12 @@ const helloProof = (tokenHash: string, nonce: string) => createHmac('sha256', to
 const MEDIA_NAME = /^upload-[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp|gif|mp4|webm)$/i;
 const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+/** [메인 주소] 칸에 적은 값 → 주소 (포트가 없으면 메인 계산대 포트) */
+const normalizeMainUrl = (input: string): string => {
+  const raw = input.trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(raw) ? raw : `http://${raw}${/:\d+$/.test(raw) ? '' : `:${LITE_NETWORK_DEFAULTS.MAIN_POS_PORT}`}`;
+};
+
 const AuthSchema = z.object({ empNo: z.string().min(1), pin: z.string().min(4).max(12) });
 
 export interface FoundMain {
@@ -459,18 +465,22 @@ export function registerTwoPcSync(app: FastifyInstance, ctx: TwoPcSyncContext): 
     }
   };
 
+  /** 그 주소의 계산대가 열쇠를 아는 우리 메인인지 — 열쇠 자체는 보내지 않고, 열쇠 해시로 서명한 답을 받아 맞춰 본다 */
+  const isOurMainAt = async (url: string, token: string): Promise<boolean> => {
+    const nonce = randomBytes(24).toString('base64url');
+    const r = await mainCall<{ proof?: string }>({ peerUrl: url, token: null }, 'GET', `/api/sync/hello?nonce=${nonce}`).catch(() => null);
+    const want = helloProof(sha256(token), nonce);
+    return Boolean(r?.proof && r.proof.length === want.length && sameHash(r.proof, want));
+  };
+
   /** 메인 주소가 바뀌었으면(공유기 교체 등) 같은 매장 ID 의 계산대를 다시 찾는다 */
   const rediscover = async () => {
     const st = readSyncState(sqlite);
     if (!st.peerHubUid || !st.token) return;
     const found = await (ctx.discoverMains ?? probeMainHubs)();
-    const expectedHash = sha256(st.token);
     for (const cand of found.filter((f) => f.hubUid === st.peerHubUid && f.url !== st.peerUrl)) {
       // 같은 매장 ID 를 내세우는 아무 기기에나 열쇠를 보내지 않는다 — 열쇠를 아는지 먼저 확인한다
-      const nonce = randomBytes(24).toString('base64url');
-      const r = await mainCall<{ proof?: string }>({ peerUrl: cand.url, token: null }, 'GET', `/api/sync/hello?nonce=${nonce}`).catch(() => null);
-      const want = helloProof(expectedHash, nonce);
-      if (r?.proof && r.proof.length === want.length && sameHash(r.proof, want)) {
+      if (await isOurMainAt(cand.url, st.token)) {
         updateSyncState(sqlite, { peerUrl: cand.url });
         return;
       }
@@ -534,8 +544,7 @@ export function registerTwoPcSync(app: FastifyInstance, ctx: TwoPcSyncContext): 
   app.post('/api/sync/connect', async (req, reply) => {
     if (!isAdmin) return errorReply(reply, req, 409, 'SYNC_NOT_ADMIN', 'sync.notAdmin');
     const body = AuthSchema.extend({ mainUrl: z.string().min(4).max(200) }).parse(req.body);
-    const raw = body.mainUrl.trim().replace(/\/+$/, '');
-    const mainUrl = /^https?:\/\//i.test(raw) ? raw : `http://${raw}${/:\d+$/.test(raw) ? '' : `:${LITE_NETWORK_DEFAULTS.MAIN_POS_PORT}`}`;
+    const mainUrl = normalizeMainUrl(body.mainUrl);
     const failed = (reason: string) =>
       errorReply(reply, req, 502, 'SYNC_CONNECT_FAILED', 'sync.connectFailed', { url: mainUrl, reason });
     let paired: { token: string; hubUid: string; storeName: string };
@@ -601,6 +610,22 @@ export function registerTwoPcSync(app: FastifyInstance, ctx: TwoPcSyncContext): 
     live.lastError = null;
     ctx.onMainChangesApplied?.(Object.keys(snap.tables));
     if (!timer) schedule();
+    return status(req.uiLang);
+  });
+
+  // 메인 주소만 바꾸기 (VPN 주소 · 메인 PC IP 가 바뀜 등) — 다시 페어링하지 않고, 새 주소의 계산대가 열쇠를 아는지 확인한 뒤에만 바꾼다.
+  // 못 보낸 변경은 지우지 않고 새 주소로 이어 보낸다. 확인에 실패하면 아무것도 바꾸지 않는다.
+  app.post('/api/sync/peer-url', async (req, reply) => {
+    if (!isAdmin) return errorReply(reply, req, 409, 'SYNC_NOT_ADMIN', 'sync.notAdmin');
+    const body = z.object({ mainUrl: z.string().min(4).max(200) }).parse(req.body);
+    const st = linkedAs('ADMIN');
+    if (!st?.token) return errorReply(reply, req, 409, 'SYNC_NOT_LINKED', 'sync.notLinked');
+    const mainUrl = normalizeMainUrl(body.mainUrl);
+    if (!(await isOurMainAt(mainUrl, st.token))) return errorReply(reply, req, 502, 'SYNC_PEER_CHECK_FAILED', 'sync.peerCheckFailed', { url: mainUrl });
+    updateSyncState(sqlite, { peerUrl: mainUrl });
+    live.failures = 0;
+    // 지금 도는 주고받기(옛 주소)가 끝난 뒤 새 주소로 한 번 — 화면이 바로 연결됨 · 남은 변경 수를 보이게
+    await syncAfterForward().catch(() => {});
     return status(req.uiLang);
   });
 

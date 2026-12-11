@@ -8,6 +8,7 @@ export const SERVER_HUB_DICT = {
   // ---------------------------------------------------------------- 공통 · 허브
   'hub.requestFailed': L('요청을 처리할 수 없습니다.', 'The request could not be processed.', 'Permintaan tidak dapat diproses.', '无法处理该请求。', 'リクエストを処理できません。'),
   'hub.externalPortOnly': L('이 포트는 매장 내부 전용입니다.', 'This port is for in-store use only.', 'Port ini hanya untuk penggunaan di dalam toko.', '此端口仅限店内使用。', 'このポートは店舗内専用です。'),
+  'hub.publicNetworkBlocked': L('매장 공유기 밖(공인 IP)에서 온 연결은 받지 않습니다. 매장 밖에서는 VPN(Tailscale 등)으로 연결하세요.', 'Connections from outside the store network (public IP) are not accepted. From outside the store, connect through a VPN (such as Tailscale).', 'Koneksi dari luar jaringan toko (IP publik) tidak diterima. Dari luar toko, hubungkan melalui VPN (misalnya Tailscale).', '不接受来自店铺网络之外（公网 IP）的连接。在店外请通过 VPN（如 Tailscale）连接。', '店舗のルーターの外（グローバルIP）からの接続は受け付けません。店舗の外からはVPN（Tailscaleなど）で接続してください。'),
   'hub.invalidFilePath': L('잘못된 파일 경로입니다.', 'Invalid file path.', 'Jalur file tidak valid.', '文件路径无效。', 'ファイルパスが正しくありません。'),
   'hub.imageNotFound': L('이미지를 찾을 수 없습니다.', 'Image not found.', 'Gambar tidak ditemukan.', '找不到图片。', '画像が見つかりません。'),
   'ext.oauthNotReady': L('Cloudflare 로그인을 아직 쓸 수 없습니다. API 토큰 붙여넣기로 연결하세요.', 'Cloudflare sign-in is not available yet. Connect by pasting an API token.', 'Login Cloudflare belum tersedia. Hubungkan dengan menempelkan token API.', '暂时无法使用 Cloudflare 登录。请粘贴 API 令牌进行连接。', 'Cloudflare ログインはまだ使えません。API トークンを貼り付けて接続してください。'),
@@ -334,6 +335,20 @@ export const SERVER_HUB_DICT = {
     'Tidak dapat terhubung ke kasir utama ({url}): {reason}',
     '无法连接主收银台（{url}）：{reason}',
     'メインレジ（{url}）に接続できませんでした：{reason}',
+  ),
+  'sync.notLinked': L(
+    '아직 메인 계산대와 연결되지 않았습니다. 먼저 [연결]을 하세요.',
+    'Not linked to the main register yet. Connect first.',
+    'Belum terhubung ke kasir utama. Hubungkan terlebih dahulu.',
+    '尚未与主收银台连接。请先连接。',
+    'まだメインレジと連携していません。先に接続してください。',
+  ),
+  'sync.peerCheckFailed': L(
+    '새 주소({url})에서 연결된 메인 계산대를 확인하지 못했습니다. 주소는 그대로 두었습니다. 주소 · 포트 · VPN 연결 · 메인 PC 의 방화벽을 확인하세요.',
+    'Could not confirm the linked main register at the new address ({url}). The address was not changed. Check the address, port, VPN connection and the main PC firewall.',
+    'Tidak dapat memastikan kasir utama yang terhubung di alamat baru ({url}). Alamat tidak diubah. Periksa alamat, port, koneksi VPN, dan firewall PC utama.',
+    '无法在新地址（{url}）确认已连接的主收银台。地址未更改。请检查地址、端口、VPN 连接和主电脑的防火墙。',
+    '新しいアドレス（{url}）で連携中のメインレジを確認できませんでした。アドレスは変更していません。アドレス・ポート・VPN接続・メインPCのファイアウォールを確認してください。',
   ),
   'hub.backupNeedsFileDb': L(
     '임시(메모리) DB 로 실행 중이라 백업할 파일이 없습니다.',

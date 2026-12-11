@@ -41,13 +41,16 @@ Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 [Icons]
 Name: "{autodesktop}\POSCraft Lite"; Filename: "{app}\POSCraft-Lite.exe"
 Name: "{group}\네트워크 공유기 교체 시 고정 IP 자동 재설정"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -RebindNewNetwork -Apply"; Check: IsStoreServerRole
+; 매장 밖 관리자+DB PC 를 VPN(Tailscale 등, 100.64.0.0/10)으로 붙일 때 2-PC 메인 계산대 PC 에서 한 번 — 스크립트가 관리자 권한으로 다시 켜진다
+; (1-PC 통합 PC 에는 관리자 PC 가 붙지 못하므로 넣지 않는다)
+Name: "{group}\매장 밖 관리자 PC 허용(VPN)"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -AllowVpn -Apply -Pause"; Check: IsTwoPcMainRole
 
 [Run]
 Filename: "{app}\POSCraft-Lite.exe"; Description: "POSCraft Lite 실행"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; 설치 때 연 방화벽 규칙을 지운다 (보조 계산대 · KDS-PC 에는 규칙이 없어 아무 일도 없다)
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Remove-NetFirewallRule -DisplayName 'POSCraft Lite Hub TCP','POSCraft Lite Discovery UDP' -ErrorAction SilentlyContinue"""; Flags: runhidden; RunOnceId: "RemovePosCraftFirewall"
+; 설치 때 연 방화벽 규칙 · 매장 밖 관리자 PC(VPN) 허용 규칙을 지운다 (보조 계산대 · KDS-PC 에는 규칙이 없어 아무 일도 없다)
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Remove-NetFirewallRule -DisplayName 'POSCraft Lite Hub TCP','POSCraft Lite Discovery UDP','POSCraft Lite Hub TCP VPN' -ErrorAction SilentlyContinue"""; Flags: runhidden; RunOnceId: "RemovePosCraftFirewall"
 
 [Code]
 var
@@ -91,6 +94,12 @@ end;
 function IsStoreServerRole(): Boolean;
 begin
   Result := RolePage.Values[0] or RolePage.Values[1] or RolePage.Values[2];
+end;
+
+// 2-PC 메인 계산대 역할 — 매장 밖 관리자 PC(VPN) 허용 바로가기 (관리자+DB PC 가 붙는 곳은 이 역할뿐이다)
+function IsTwoPcMainRole(): Boolean;
+begin
+  Result := RolePage.Values[1];
 end;
 
 function IsSubPosRole(): Boolean;

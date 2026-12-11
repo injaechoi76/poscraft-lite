@@ -160,6 +160,17 @@ As long as the shop router is on, orders, kitchen display, table order and payme
 </details>
 
 <details>
+<summary><b>2-PC setup: can the admin PC be outside the shop?</b></summary>
+
+Only through a VPN such as Tailscale. Port forwarding on the shop router is not supported — the register refuses connections from public IP addresses, because the device features and the sync key would otherwise be open to the internet.
+
+1. Install Tailscale (or another VPN that gives `100.x.x.x` addresses) on both the main register PC and the admin PC, and sign both in to the same VPN.
+2. On the main register PC, run Start menu → POSCraft Lite → **매장 밖 관리자 PC 허용(VPN)** (allow the admin PC outside the shop) once; Windows asks for permission. It opens TCP 4110 to the VPN range only.
+3. On the admin PC, open the admin web → Settings → 2-PC link and type the main register PC's VPN address (`100.x.x.x`) in [Main register address]. If it is already linked, use [Change the main register address] instead — nothing is re-linked and unsent changes are kept.
+4. When linking for the first time, enter the owner's employee number and PIN.
+</details>
+
+<details>
 <summary><b>How do card and QRIS payments work?</b></summary>
 
 For now, pay with your existing card terminal, EDC or QRIS app and type the approval number into the register's payment window. Every setting for automatic integration is already in the admin screen, but it stays locked as "coming soon" until it has been tested with real terminals and providers. QRIS comes first. We only open an integration after it has been tested.

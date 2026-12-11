@@ -490,6 +490,61 @@ describe('2-PC 분리 동기화 — 메인 계산대 ↔ 관리자 PC', () => {
     expect((await call<{ connected: boolean }>(admin, 'GET', '/api/sync/status')).data.connected).toBe(true);
   });
 
+  it('메인 주소 바꾸기(VPN 주소 등): 새 주소의 계산대가 열쇠를 아는지 확인한 뒤 주소만 바꾸고, 못 보낸 변경은 그대로 보낸다', async () => {
+    const oldUrl = one<{ peer_url: string }>(adminDb, "select peer_url from sync_state where id = 'MAIN'").peer_url;
+    // 로그인 없이는 못 바꾼다 · 메인 계산대 역할에서는 쓰지 않는다
+    expect((await call(admin, 'POST', '/api/sync/peer-url', { mainUrl: '127.0.0.1:1' })).status).toBe(401);
+    expect((await call<{ code: string }>(main, 'POST', '/api/sync/peer-url', { mainUrl: '127.0.0.1:1' }, await adminSessionHeaders(main))).data.code).toBe('SYNC_NOT_ADMIN');
+
+    // 메인이 꺼져 있는 동안 관리자 PC 에서 고친 것 (아직 못 보냄)
+    expect((await call(admin, 'PATCH', '/api/store/settings', { receiptFooterText: 'Kept across address change' }, adminWeb)).status).toBe(200);
+    const pendingBefore = (await call<{ pending: number }>(admin, 'GET', '/api/sync/status')).data.pending;
+    expect(pendingBefore).toBeGreaterThan(0);
+
+    // 닿지 않는 주소 · 열쇠를 모르는 계산대 → 거절, 주소 · 못 보낸 변경 그대로, 열쇠는 보내지 않는다
+    const seen: string[] = [];
+    const fake = http.createServer((req, res) => {
+      seen.push(`${req.method} ${req.url} token=${req.headers['x-poscraft-sync-token'] ?? ''}`);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ proof: 'f'.repeat(64) }));
+    });
+    await new Promise<void>((r) => fake.listen(0, '127.0.0.1', () => r()));
+    const fakeUrl = `http://127.0.0.1:${(fake.address() as { port: number }).port}`;
+    for (const bad of ['127.0.0.1:1', fakeUrl]) {
+      const r = await call<{ code: string }>(admin, 'POST', '/api/sync/peer-url', { mainUrl: bad }, adminWeb);
+      expect(r.status, bad).toBe(502);
+      expect(r.data.code, bad).toBe('SYNC_PEER_CHECK_FAILED');
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((l) => l.startsWith('GET /api/sync/hello') && l.endsWith('token='))).toBe(true);
+    await new Promise<void>((r) => fake.close(() => r()));
+    expect(one<{ peer_url: string }>(adminDb, "select peer_url from sync_state where id = 'MAIN'").peer_url).toBe(oldUrl);
+    expect((await call<{ pending: number }>(admin, 'GET', '/api/sync/status')).data.pending).toBe(pendingBefore);
+
+    // 같은 메인을 다른 주소로 (VPN 주소 흉내 — 메인으로 그대로 넘기는 중계 포트) → 다시 페어링 없이 주소만 바뀌고, 밀린 변경이 메인에 간다
+    const relay = http.createServer((req, res) => {
+      const up = http.request({ host: '127.0.0.1', port: main.port, method: req.method, path: req.url, headers: req.headers }, (r) => {
+        res.writeHead(r.statusCode ?? 502, r.headers);
+        r.pipe(res);
+      });
+      up.on('error', () => res.destroy());
+      req.pipe(up);
+    });
+    await new Promise<void>((r) => relay.listen(0, '127.0.0.1', () => r()));
+    const relayHostPort = `127.0.0.1:${(relay.address() as { port: number }).port}`;
+    const tokenBefore = one<{ token: string }>(adminDb, "select token from sync_state where id = 'MAIN'").token;
+    const ok = await call<{ peerUrl: string; connected: boolean; pending: number }>(admin, 'POST', '/api/sync/peer-url', { mainUrl: ` ${relayHostPort}/ ` }, adminWeb);
+    expect(ok.status).toBe(200);
+    expect(ok.data).toMatchObject({ peerUrl: `http://${relayHostPort}`, connected: true, pending: 0 });
+    expect(one<{ token: string }>(adminDb, "select token from sync_state where id = 'MAIN'").token).toBe(tokenBefore);
+    expect(one<{ t: string }>(mainDb, 'select receipt_footer_text as t from store_settings').t).toBe('Kept across address change');
+
+    // 원래 주소로 되돌린다 (다음 시험용)
+    expect((await call(admin, 'POST', '/api/sync/peer-url', { mainUrl: oldUrl }, adminWeb)).status).toBe(200);
+    await new Promise<void>((r) => relay.close(() => r()));
+    expect(one<{ peer_url: string }>(adminDb, "select peer_url from sync_state where id = 'MAIN'").peer_url).toBe(oldUrl);
+  });
+
   it('메인 PC 에서 점주 PIN 으로 연결을 해제하면 다시 1-PC 처럼 모두 고칠 수 있고, 옛 관리자 PC 열쇠는 더 이상 통하지 않는다', async () => {
     const mainWeb = await adminSessionHeaders(main);
     expect((await call(main, 'POST', '/api/sync/unlink', { empNo: '1002', pin: '730618' })).status).toBe(403);

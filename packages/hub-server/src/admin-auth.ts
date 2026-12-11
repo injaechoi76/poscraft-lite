@@ -157,6 +157,7 @@ const PROTECTED_ROUTES: Record<string, 'ANY' | string | string[]> = {
   'POST /api/sync/discover': 'settings',
   'POST /api/sync/connect': 'settings',
   'POST /api/sync/disconnect': 'settings',
+  'POST /api/sync/peer-url': 'settings',
   'POST /api/sync/now': 'ANY',
   // 처음 설정 마법사 · 개점 전 초기화 · 샘플 메뉴 지우기 (지우는 두 개는 PIN 재확인 · 메인 PC 만 — store-setup.ts)
   'GET /api/store/setup/status': 'ANY',

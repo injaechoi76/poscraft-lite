@@ -45,7 +45,7 @@ export function TwoPcBanner({ lang }: { lang: UiLang }) {
 
 /**
  * 설정 > 2-PC 연결 카드 (docs/03-two-pc-sync.md)
- * - 관리자 PC: 같은 공유기의 메인 계산대를 찾아 점주 PIN 으로 연결 · 상태 · 지금 맞추기 · 연결 끊기
+ * - 관리자 PC: 같은 공유기의 메인 계산대를 찾아(매장 밖은 VPN 주소 입력) 점주 PIN 으로 연결 · 상태 · 지금 맞추기 · 메인 주소 바꾸기 · 연결 끊기
  * - 메인 계산대: 관리자 PC 상태 · (고장 시) 점주 PIN 으로 연결 해제 — 메인 PC 에서만
  */
 export function TwoPcSyncCard({ lang, onToast, onChanged }: { lang: UiLang; onToast: (m: string) => void; onChanged: () => void }) {
@@ -156,6 +156,7 @@ export function TwoPcSyncCard({ lang, onToast, onChanged }: { lang: UiLang; onTo
               <input className={inputCls} type="password" value={pin} onChange={(e) => setPin(e.target.value)} />
             </label>
           </div>
+          <p className="text-[11px] text-slate-600 font-bold">ℹ️ {t('tpc.mainUrlHint', lang)}</p>
           <p className="text-[11px] text-slate-500">{t('tpc.connectWarn', lang)}</p>
           <button type="button" disabled={busy} onClick={connect} className={`${btn} bg-emerald-600 text-white`}>
             {t('tpc.connect', lang)}
@@ -171,6 +172,31 @@ export function TwoPcSyncCard({ lang, onToast, onChanged }: { lang: UiLang; onTo
             {row(t('tpc.row.lastSync', lang), formatLocal(status.lastPeerAt))}
             {row(t('tpc.row.pendingAdmin', lang), t('tpc.count', lang, { n: status.pending }))}
             {status.lastError && row(t('tpc.row.error', lang), status.lastError)}
+          </div>
+          <div className="space-y-2 p-3 rounded-xl border border-slate-200">
+            <div className="text-xs font-extrabold text-slate-800">{t('tpc.changeUrl', lang)}</div>
+            <p className="text-[11px] text-slate-500">{t('tpc.changeUrlDesc', lang)}</p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs font-bold text-slate-600 space-y-1 grow">
+                <span>{t('tpc.mainUrl', lang)}</span>
+                <input className={inputCls} value={mainUrl} placeholder={t('tpc.mainUrlPh', lang)} onChange={(e) => setMainUrl(e.target.value)} />
+              </label>
+              <button
+                type="button"
+                disabled={busy || mainUrl.trim().length < 4}
+                onClick={() =>
+                  void act(async () => {
+                    await adminApi.changeMainUrl(mainUrl.trim());
+                    setMainUrl('');
+                    onToast(t('tpc.urlChanged', lang));
+                  })
+                }
+                className={`${btn} bg-slate-900 text-white`}
+              >
+                {t('tpc.changeUrlBtn', lang)}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-600 font-bold">ℹ️ {t('tpc.mainUrlHint', lang)}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={() => void act(async () => void (await adminApi.syncNow()))} className={`${btn} bg-slate-900 text-white`}>

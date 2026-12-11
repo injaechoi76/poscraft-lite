@@ -19,11 +19,11 @@ describe('공유기 교체 알림 (network-state.json)', () => {
     .map((n) => extractSubnetPrefix3(n.address))
     .filter((v): v is string => Boolean(v));
 
-  const bootOnce = async (dir: string) => {
+  const bootOnce = async (dir: string, installRole?: 'ADMIN_DB_ONLY') => {
     fs.mkdirSync(dir, { recursive: true });
     const opened = openLiteDb(path.join(dir, 'store.sqlite'));
     initializeStoreIfEmpty(opened, { storeName: 'Net Change', country: 'KR', seedSampleCatalog: false });
-    const hub = await startLiteHubServer({ openedDb: opened, host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true });
+    const hub = await startLiteHubServer({ openedDb: opened, host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true, ...(installRole ? { installRole } : {}) });
     const boot = (await (await fetch(`http://127.0.0.1:${hub.port}/api/store/bootstrap`)).json()) as {
       networkChange: { from: string[]; to: string[]; hubUrls: string[] } | null;
     };
@@ -41,6 +41,14 @@ describe('공유기 교체 알림 (network-state.json)', () => {
     expect(boot.networkChange?.to.sort()).toEqual([...new Set(liveSubnets)].sort());
     expect(boot.networkChange?.hubUrls.length).toBeGreaterThan(0);
     expect(state.subnets.sort()).toEqual([...new Set(liveSubnets)].sort());
+  });
+
+  it.skipIf(liveSubnets.length === 0)('관리자+DB PC 에는 띄우지 않는다 — 태블릿을 다시 붙이는 순서 안내라 맞지 않고, 노트북이면 집 · 매장을 오갈 때마다 뜬다', async () => {
+    const dir = path.join(WORK, 'admin-pc');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'network-state.json'), JSON.stringify({ subnets: ['10.250.250'], change: null }));
+    const { boot } = await bootOnce(dir, 'ADMIN_DB_ONLY');
+    expect(boot.networkChange).toBeNull();
   });
 
   it.skipIf(liveSubnets.length === 0)('처음 켠 PC 나 같은 공유기면 알리지 않는다', async () => {

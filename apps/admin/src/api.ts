@@ -977,6 +977,11 @@ export const adminApi = {
     return hubFetch<TwoPcSyncStatusDto>('/api/sync/connect', { method: 'POST', body: JSON.stringify(body) });
   },
 
+  /** 연결된 관리자 PC: 메인 주소만 바꾼다 (다시 페어링 없이 — 새 주소의 계산대가 열쇠를 아는지 허브가 확인) */
+  async changeMainUrl(mainUrl: string): Promise<TwoPcSyncStatusDto> {
+    return hubFetch<TwoPcSyncStatusDto>('/api/sync/peer-url', { method: 'POST', body: JSON.stringify({ mainUrl }) });
+  },
+
   async disconnectMainRegister(): Promise<TwoPcSyncStatusDto> {
     return hubFetch<TwoPcSyncStatusDto>('/api/sync/disconnect', { method: 'POST', body: '{}' });
   },

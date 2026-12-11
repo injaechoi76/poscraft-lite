@@ -15,6 +15,10 @@
      - IP 는 건드리지 않고 같은 공유기 대역에서 들어오는 허브 접속(TCP 4110/4120)과 자동 찾기(UDP 41234)만 허용합니다.
   4) 원상복구 (-ResetDhcp):
      - 자동 IP(DHCP) 및 자동 DNS 수신 상태로 원상복구합니다.
+  5) 매장 밖 관리자 PC 허용 (-AllowVpn / -RemoveVpn):
+     - 메인 계산대 PC 에서 VPN(Tailscale 등, 100.64.0.0/10) 대역에서 오는 허브 접속(TCP 4110)만 허용하는 규칙을 더하거나 지웁니다.
+     - 공유기 포트포워딩(공인 IP)은 지원하지 않습니다 — 허브가 공인 IP 요청을 거절합니다(docs/03-two-pc-sync.md 7절).
+     - 관리자 권한이 아니면 스스로 관리자 권한으로 다시 실행합니다(시작 메뉴 바로가기용). -Pause 는 끝에 결과를 보고 창을 닫게 합니다.
 #>
 param(
   [ValidateSet('AllInOne', 'MainPos', 'AdminDb')]
@@ -28,6 +32,10 @@ param(
   [switch]$RebindNewNetwork,
   [switch]$ResetDhcp,
   [switch]$FirewallOnly,
+  [switch]$AllowVpn,
+  [switch]$RemoveVpn,
+  [string]$VpnRuleName = 'POSCraft Lite Hub TCP VPN',
+  [switch]$Pause,
   [switch]$Apply
 )
 
@@ -39,6 +47,48 @@ function Set-PosCraftFirewallRules {
   Remove-NetFirewallRule -DisplayName 'POSCraft Lite Discovery UDP' -ErrorAction SilentlyContinue
   New-NetFirewallRule -DisplayName 'POSCraft Lite Hub TCP' -Direction Inbound -Protocol TCP -LocalPort 4110,4120 -RemoteAddress LocalSubnet -Profile Any -Action Allow | Out-Null
   New-NetFirewallRule -DisplayName 'POSCraft Lite Discovery UDP' -Direction Inbound -Protocol UDP -LocalPort 41234 -RemoteAddress LocalSubnet -Profile Any -Action Allow | Out-Null
+}
+
+if ($AllowVpn -or $RemoveVpn) {
+  if ($AllowVpn -and $RemoveVpn) { throw '-AllowVpn 과 -RemoveVpn 은 함께 쓸 수 없습니다.' }
+  $vpnRange = '100.64.0.0/10'
+  if ($AllowVpn) {
+    Write-Host "[POSCraft Lite 매장 밖 관리자 PC 허용 (VPN)]" -ForegroundColor Cyan
+    Write-Host " - 규칙 '$VpnRuleName': TCP 4110 (메인 계산대 허브) — VPN 대역 $vpnRange 에서 오는 접속만"
+  } else {
+    Write-Host "[POSCraft Lite 매장 밖 관리자 PC 허용 끄기 (VPN)]" -ForegroundColor Cyan
+    Write-Host " - 규칙 '$VpnRuleName' 을 지웁니다"
+  }
+  if (-not $Apply) {
+    Write-Host "[안내] DryRun 완료. 실제 적용 시 관리자 권한에서 -Apply 를 붙여 실행합니다." -ForegroundColor Yellow
+    exit 0
+  }
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not $isAdmin) {
+    # 시작 메뉴 바로가기에서 켠 경우 — 관리자 권한으로 다시 실행한다 (Windows 가 허용할지 묻는다)
+    $relaunch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Apply', '-VpnRuleName', "`"$VpnRuleName`"")
+    if ($AllowVpn) { $relaunch += '-AllowVpn' } else { $relaunch += '-RemoveVpn' }
+    if ($Pause) { $relaunch += '-Pause' }
+    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $relaunch
+    exit 0
+  }
+  # 실패해도 바로가기 창이 오류를 보여 준 채 멈춘 뒤 닫히게 한다 (ErrorActionPreference=Stop 이라 그냥 두면 -Pause 전에 창이 닫힌다)
+  $failed = $false
+  try {
+    Remove-NetFirewallRule -DisplayName $VpnRuleName -ErrorAction SilentlyContinue
+    if ($AllowVpn) {
+      New-NetFirewallRule -DisplayName $VpnRuleName -Direction Inbound -Protocol TCP -LocalPort 4110 -RemoteAddress $vpnRange -Profile Any -Action Allow | Out-Null
+      Write-Host "[완료] VPN 대역에서 메인 계산대(TCP 4110)로 들어오는 접속을 허용했습니다. 관리자 PC 의 관리자 웹 [메인 주소]에 이 PC 의 VPN 주소(100.x.x.x)를 넣으세요." -ForegroundColor Green
+    } else {
+      Write-Host "[완료] VPN 허용 규칙을 지웠습니다." -ForegroundColor Green
+    }
+  } catch {
+    $failed = $true
+    Write-Host "[실패] 방화벽 규칙을 바꾸지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red
+  }
+  if ($Pause) { [void](Read-Host '창을 닫으려면 Enter 를 누르세요') }
+  if ($failed) { exit 1 }
+  exit 0
 }
 
 if ($FirewallOnly) {
