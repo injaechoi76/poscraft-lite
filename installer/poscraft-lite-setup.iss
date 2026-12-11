@@ -40,7 +40,8 @@ Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 
 [Icons]
 Name: "{autodesktop}\POSCraft Lite"; Filename: "{app}\POSCraft-Lite.exe"
-Name: "{group}\네트워크 공유기 교체 시 고정 IP 자동 재설정"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -RebindNewNetwork -Apply"; Check: IsStoreServerRole
+; 관리자 권한 없이 켜지면 스크립트가 관리자 권한으로 다시 켜지고, -Pause 로 결과(실패면 오류)를 본 뒤 창을 닫는다
+Name: "{group}\네트워크 공유기 교체 시 고정 IP 자동 재설정"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -RebindNewNetwork -Apply -Pause"; Check: IsStoreServerRole
 ; 매장 밖 관리자+DB PC 를 VPN(Tailscale 등, 100.64.0.0/10)으로 붙일 때 2-PC 메인 계산대 PC 에서 한 번 — 스크립트가 관리자 권한으로 다시 켜진다
 ; (1-PC 통합 PC 에는 관리자 PC 가 붙지 못하므로 넣지 않는다)
 Name: "{group}\매장 밖 관리자 PC 허용(VPN)"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -AllowVpn -Apply -Pause"; Check: IsTwoPcMainRole

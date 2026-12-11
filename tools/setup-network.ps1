@@ -19,6 +19,8 @@
      - 메인 계산대 PC 에서 VPN(Tailscale 등, 100.64.0.0/10) 대역에서 오는 허브 접속(TCP 4110)만 허용하는 규칙을 더하거나 지웁니다.
      - 공유기 포트포워딩(공인 IP)은 지원하지 않습니다 — 허브가 공인 IP 요청을 거절합니다(docs/03-two-pc-sync.md 7절).
      - 관리자 권한이 아니면 스스로 관리자 권한으로 다시 실행합니다(시작 메뉴 바로가기용). -Pause 는 끝에 결과를 보고 창을 닫게 합니다.
+  * -RebindNewNetwork -Apply 도 시작 메뉴 바로가기로 켜므로 같은 방식입니다: 관리자 권한이 아니면 받은 인자 그대로 다시 실행하고,
+    실패하면 오류를 보이고(-Pause 면 Enter 를 기다린 뒤) 닫힙니다.
 #>
 param(
   [ValidateSet('AllInOne', 'MainPos', 'AdminDb')]
@@ -40,6 +42,37 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$script:BoundParams = $PSBoundParameters
+
+# 공유기 교체 재설정(-RebindNewNetwork)은 시작 메뉴 바로가기로 켠다 — 실패하면 창이 바로 닫히지 않게 오류를 보이고 멈춘 뒤 닫는다.
+# 다른 동작은 예전처럼 오류를 내고 멈춘다(break).
+trap {
+  if ($RebindNewNetwork) {
+    Write-Host "[실패] 공유기 교체 고정 IP 재설정을 마치지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red
+    if ($Pause) { [void](Read-Host '창을 닫으려면 Enter 를 누르세요') }
+    exit 1
+  }
+  break
+}
+
+function Test-PosCraftAdmin {
+  return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Restart-PosCraftElevated {
+  # 시작 메뉴 바로가기에서 켠 경우 — 받은 인자 그대로 관리자 권한으로 다시 실행한다 (Windows 가 허용할지 묻는다)
+  $relaunch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+  foreach ($name in $script:BoundParams.Keys) {
+    $value = $script:BoundParams[$name]
+    if ($value -is [System.Management.Automation.SwitchParameter]) {
+      if ($value.IsPresent) { $relaunch += "-$name" }
+    } else {
+      $relaunch += "-$name"
+      $relaunch += "`"$value`""
+    }
+  }
+  Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $relaunch
+}
 
 function Set-PosCraftFirewallRules {
   # 같은 이름 규칙을 지우고 다시 만든다 (설치를 여러 번 해도 규칙이 쌓이지 않게)
@@ -201,6 +234,10 @@ if ($RebindNewNetwork) {
     Write-Host "[안내] DryRun 완료. 실제 공유기 교체 복구 시 관리자 권한에서 -RebindNewNetwork -Apply 를 붙여 실행합니다." -ForegroundColor Yellow
     exit 0
   }
+  if (-not (Test-PosCraftAdmin)) {
+    Restart-PosCraftElevated
+    exit 0
+  }
   Remove-NetRoute -InterfaceIndex $ifIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -Confirm:$false -ErrorAction SilentlyContinue
   Remove-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
   Set-NetIPInterface -InterfaceIndex $ifIndex -Dhcp Enabled
@@ -305,3 +342,4 @@ Set-PosCraftFirewallRules
 Save-HubEndpointMetadata -FixedIp $targetIp -PrefixLen $targetPrefixLength -Gw $targetGateway -DnsArr $dnsList
 
 Write-Host "[완료] Fixed 고정 IP($targetIp/$targetPrefixLength, GW $targetGateway) 잠금 및 방화벽·서버 지문 기록이 완료되었습니다." -ForegroundColor Green
+if ($RebindNewNetwork -and $Pause) { [void](Read-Host '창을 닫으려면 Enter 를 누르세요') }
