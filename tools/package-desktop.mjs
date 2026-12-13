@@ -104,6 +104,12 @@ fs.rmSync(path.join(WORK, 'builder-out'), { recursive: true, force: true });
 
 // 4) resources: 허브가 기기들에 내주는 웹 화면 · 기본 사진 · 태블릿용 APK · 네트워크 설정 스크립트
 const RES = path.join(UNPACKED, 'resources');
+const senderFile = path.join(ROOT, 'TEMP/play/approval-sender.txt');
+const sender = process.env.POS_LITE_APPROVAL_SENDER ?? (fs.existsSync(senderFile) ? fs.readFileSync(senderFile, 'utf8').trim() : '');
+if (sender) {
+  if (!/^https:\/\/lite-approval-[a-f0-9]+\.[a-z0-9-]+\.workers\.dev$/.test(sender)) throw Error('Invalid approval sender');
+  fs.writeFileSync(path.join(RES, 'approval-sender.txt'), sender);
+}
 copyDir(path.join(ROOT, 'apps/pos/dist/renderer'), path.join(RES, 'web/pos'));
 copyDir(path.join(ROOT, 'apps/admin/dist'), path.join(RES, 'web/admin'));
 copyDir(path.join(ROOT, 'apps/kds/dist'), path.join(RES, 'web/kds'));

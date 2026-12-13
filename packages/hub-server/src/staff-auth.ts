@@ -136,6 +136,9 @@ export interface ApprovalUse {
 }
 
 export interface StaffAuthController {
+  setApprovalPush(req: FastifyRequest, grant: string | null, deviceId: string | null): boolean;
+  clearExternalPush(): void;
+  notifyApproval(kind: OwnerApprovalKind, paired: (id: string) => boolean, send: (grant: string) => Promise<boolean>): void;
   createSession(employeeId: string, client: 'POS' | 'OWNER_APP'): string;
   dropSession(req: FastifyRequest): void;
   /** 그 사원의 세션을 모두 끝낸다 (PIN 이 바뀌었을 때) */
@@ -167,7 +170,8 @@ export function registerStaffAuth(app: FastifyInstance, ctx: StaffAuthContext): 
   // pinHash: 로그인할 때의 PIN 해시. 그 뒤 PIN 이 바뀌면(본인 변경 · 관리자 웹 저장 · 2-PC 동기화 어느 길이든) 세션을 끝낸다
   const sessions = new Map<
     string,
-    { employeeId: string; client: 'POS' | 'OWNER_APP'; pinHash: string | null; createdAt: number; lastUsedAt: number }
+    { employeeId: string; client: 'POS' | 'OWNER_APP'; pinHash: string | null; createdAt: number; lastUsedAt: number;
+      push?: { grant: string; deviceId: string | null } }
   >();
   const currentStaff = new WeakMap<FastifyRequest, StaffUser>();
   const approvalMeta = new Map<string, { requesterId: string; consumed: boolean }>();
@@ -275,6 +279,36 @@ export function registerStaffAuth(app: FastifyInstance, ctx: StaffAuthContext): 
 
   return {
     createSession,
+    clearExternalPush() {
+      for (const s of sessions.values()) if (s.push?.deviceId) delete s.push;
+    },
+    setApprovalPush(req, grant, deviceId) {
+      const token = bearerOf(req);
+      const session = token && sessions.get(sha256(token));
+      if (!session || session.client !== 'OWNER_APP') return false;
+      if (!grant) delete session.push;
+      else session.push = { grant, deviceId };
+      return true;
+    },
+    notifyApproval(kind, paired, send) {
+      // Never refresh a session by sending a notification.
+      const seen = new Set<string>();
+      for (const session of sessions.values()) {
+        const saved = session.push;
+        if (!saved) continue;
+        const owner = isExpired(session, Date.now()) || ctx.adminAuth.currentPinHash(session.employeeId) !== session.pinHash
+          ? null : ctx.adminAuth.loadEmployee(session.employeeId);
+        if (!owner || !isEmployeeAllowedInOwnerApp(owner) || (saved.deviceId && !paired(saved.deviceId))) {
+          delete session.push;
+          continue;
+        }
+        if (seen.has(saved.grant) || !hasPermission(owner, APPROVAL_PERMISSION[kind])) continue;
+        seen.add(saved.grant);
+        void send(saved.grant).then(valid => {
+          if (!valid && saved === session.push) delete session.push;
+        }).catch(() => {});
+      }
+    },
     dropSession,
     dropSessionsOf: (employeeId) => {
       for (const [key, s] of sessions) {

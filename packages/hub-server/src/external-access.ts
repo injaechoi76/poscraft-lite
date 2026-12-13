@@ -58,6 +58,7 @@ export interface CloudflareApiOverrides {
 }
 
 export interface ExternalAccessContext {
+  clearExternalPush?: () => void;
   openedDb: OpenedLiteDb;
   domain: StoreDomainService;
   /** 사원번호 + PIN 확인 (실패 잠금 포함) */
@@ -284,6 +285,7 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
   };
 
   const saveMode = (mode: ExternalAccessMode) => {
+    if (mode === 'OFF') ctx.clearExternalPush?.();
     const updatedAt = new Date().toISOString();
     db.insert(externalAccessConfig)
       .values({ id: 'MAIN', mode, updatedAt })
@@ -473,6 +475,11 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
         host: req.headers.host ?? '',
         [GATEWAY_MARKER_HEADER]: ctx.gatewaySecret,
       };
+      if (method === 'PUT' && pathname === '/api/owner/prefs') {
+        const id = deviceIdFromHeaders(req.headers);
+        if (!id) return sendUnauthorized(req, reply);
+        headers['x-lite-paired-device'] = id;
+      }
       for (const name of FORWARDED_REQUEST_HEADERS) {
         const value = req.headers[name];
         if (typeof value === 'string') headers[name] = value;

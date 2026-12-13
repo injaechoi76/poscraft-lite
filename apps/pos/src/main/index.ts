@@ -283,7 +283,9 @@ async function createWindows() {
     const defaultPort =
       role === 'ADMIN_DB_ONLY' ? LITE_NETWORK_DEFAULTS.ADMIN_SERVER_PORT : LITE_NETWORK_DEFAULTS.MAIN_POS_PORT;
 
+    const senderFile = resourcesDir && path.join(resourcesDir, 'approval-sender.txt');
     hub = await startLiteHubServer({
+      ...(senderFile && existsSync(senderFile) ? { approvalSender: readFileSync(senderFile, 'utf8').trim() } : {}),
       openedDb,
       host: '0.0.0.0',
       port: parsePortSetting(process.env.POS_LITE_PORT, defaultPort),

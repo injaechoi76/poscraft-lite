@@ -385,6 +385,7 @@ const MemberUpsertSchema = z.object({
 });
 
 export interface HubServerOptions {
+  approvalSender?: string;
   openedDb: OpenedLiteDb;
   host?: string;
   port?: number;
@@ -1958,6 +1959,8 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     };
   });
 
+  const sender = opts.approvalSender ?? process.env.POS_LITE_APPROVAL_SENDER;
+  const pushOrigin = sender && /^https:\/\/lite-approval-[a-f0-9]+\.[a-z0-9-]+\.workers\.dev$/.test(sender) ? sender : null;
   app.get('/api/owner/bootstrap', async (req) => {
     const lang = req.uiLang;
     refreshExpiredApprovals();
@@ -2122,6 +2125,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
       paymentTestMode: s.paymentTestMode,
       serverTime: new Date().toISOString(),
       today: {
+        ...(pushOrigin ? { approvalPush: true } : {}),
         saleDate: todaySaleDate,
         dayStatus: closeSummary.dayStatus,
         netSales: closeSummary.netSales,
@@ -2172,7 +2176,15 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     };
   });
 
-  app.put('/api/owner/prefs', async (req) => {
+  app.put('/api/owner/prefs', async (req, reply) => {
+    if (req.body && typeof req.body === 'object' && 'approvalPush' in req.body) {
+      const input = z.object({ approvalPush: z.string().regex(/^[\w-]{16}\.[\w-]{128,1800}$/).nullable() }).strict().parse(req.body);
+      const id = req.headers[GATEWAY_MARKER_HEADER] === gatewaySecret ? req.headers['x-lite-paired-device'] : null;
+      if (!pushOrigin || !staffAuth.setApprovalPush(req, input.approvalPush, typeof id === 'string' ? id : null)) {
+        return reply.code(403).send({ ok: false });
+      }
+      return { ok: true };
+    }
     const saved = saveOwnerPrefsToSettings(req.body);
     broadcast({ type: 'owner.updated', payload: saved });
     return saved;
@@ -2210,6 +2222,19 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     approvalQueue.set(item.approvalId, item);
     staffAuth.trackApproval(item.approvalId, requester);
     broadcast({ type: 'approval.requested', payload: item });
+    if (pushOrigin) {
+      const eventId = randomUUID().replaceAll('-', '');
+      staffAuth.notifyApproval(item.kind,
+        id => !!opts.openedDb.sqlite.prepare("SELECT 1 FROM external_devices WHERE device_id=? AND EXISTS (SELECT 1 FROM external_access_config WHERE id='MAIN' AND mode='RELAY')").get(id),
+        async grant => {
+          const res = await fetch(pushOrigin + '/send', {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ grant, eventId, expires: Date.parse(item.expiresAt) }),
+          });
+          return res.status !== 410;
+        });
+    }
     return item;
   });
 
@@ -3254,6 +3279,7 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
   });
 
   const externalAccess = registerExternalAccess(app, {
+    clearExternalPush: staffAuth.clearExternalPush,
     openedDb: opts.openedDb,
     domain,
     authenticatePin: adminAuth.authenticatePin,
