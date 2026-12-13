@@ -4,6 +4,13 @@ import { initializeStoreIfEmpty, openLiteDb, type OpenedLiteDb } from '@poscraft
 import { startLiteHubServer, type RunningHubServer } from '../src/index.js';
 import { adminSessionHeaders, posSessionHeaders } from './admin-session.js';
 
+let approvedRelay: string | null = null;
+const relayApproval = {
+  matches: (value: string) => approvedRelay === value,
+  approve: (value: string) => { approvedRelay = value; },
+};
+
+
 
 /** Cloudflare 공식 로그인(OAuth · PKCE): 시작은 메인 PC + 매장주(점주) 세션, 돌아오기는 같은 PC · 1회용 state · PKCE 비밀로 토큰 교환 */
 describe('Cloudflare 로그인 (OAuth · PKCE)', () => {
@@ -19,7 +26,7 @@ describe('Cloudflare 로그인 (OAuth · PKCE)', () => {
   beforeAll(async () => {
     opened = openLiteDb(':memory:');
     initializeStoreIfEmpty(opened, { storeName: 'OAuth Store', country: 'KR', seedSampleCatalog: false });
-    hub = await startLiteHubServer({
+    hub = await startLiteHubServer({ relayInstallationId: 'qa-installation', relayApproval,
       openedDb: opened,
       host: '127.0.0.1',
       port: 0,
@@ -43,7 +50,7 @@ describe('Cloudflare 로그인 (OAuth · PKCE)', () => {
     });
     const opened2 = openLiteDb(':memory:');
     initializeStoreIfEmpty(opened2, { storeName: 'No OAuth', country: 'KR', seedSampleCatalog: false });
-    notReady = await startLiteHubServer({
+    notReady = await startLiteHubServer({ relayInstallationId: 'qa-installation', relayApproval,
       openedDb: opened2,
       host: '127.0.0.1',
       port: 0,

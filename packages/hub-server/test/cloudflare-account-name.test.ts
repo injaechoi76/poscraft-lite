@@ -29,9 +29,9 @@ describe('account ID for the workers.dev address', () => {
     expect(planAccountSubdomain({ ...base, currentSubdomain: 'store-owner', scripts: [] })).toMatchObject({ action: 'keep' });
   });
 
-  it('changes a leftover name to the account ID when the account has nothing else (Workers deleted, name stays)', () => {
+  it('keeps the account subdomain even when only copied store tags or no Workers remain)', () => {
     // 2026-11-30 실제: Worker 를 다 지웠는데 ktteok-semarang11 이름만 남아 매번 매장ID.ktteok-semarang11 이 됐다
-    expect(planAccountSubdomain({ ...base, storeId: 'test', currentSubdomain: 'ktteok-semarang11', scripts: [] })).toMatchObject({ subdomain: 'store-owner', action: 'rename' });
+    expect(planAccountSubdomain({ ...base, storeId: 'test', currentSubdomain: 'ktteok-semarang11', scripts: [] })).toMatchObject({ subdomain: 'ktteok-semarang11', action: 'keep' });
     // 다시 눌렀을 때 지금 만들 매장 ID 의 Worker · 이 매장의 옛 Worker 만 있으면 마찬가지
     expect(
       planAccountSubdomain({
@@ -41,14 +41,14 @@ describe('account ID for the workers.dev address', () => {
         scripts: [ours('test'), { id: 'old', tags: ['poscraft-lite', 'poscraft-store-hub-a'] }],
         storeTag: 'poscraft-store-hub-a',
       }),
-    ).toMatchObject({ subdomain: 'store-owner', action: 'rename' });
+    ).toMatchObject({ subdomain: 'ktteok-semarang11', action: 'keep' });
   });
 
-  it('fixes a name the old version made from the store ID (same as one of our relay Workers)', () => {
+  it('keeps a legacy account subdomain shared by existing addresses)', () => {
     expect(planAccountSubdomain({ ...base, currentSubdomain: 'ktteok-semarang11', scripts: [ours('ktteok-semarang11')] })).toMatchObject({
-      subdomain: 'store-owner',
+      subdomain: 'ktteok-semarang11',
       currentSubdomain: 'ktteok-semarang11',
-      action: 'rename',
+      action: 'keep',
     });
     // 계정 ID 를 못 만들면 그대로 둔다
     expect(planAccountSubdomain({ ...base, accountName: 'My Company', currentSubdomain: 'ktteok', scripts: [ours('ktteok')] })).toMatchObject({ action: 'keep' });

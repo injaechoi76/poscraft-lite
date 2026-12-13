@@ -735,6 +735,17 @@ export const CORE_DICT = {
     zh: "删除\"{name}\"的记录吗？该设备再次连接时会重新出现。",
     ja: "「{name}」の記録を削除しますか？その機器が再接続すると再び表示されます。",
   },
+  'ext.local.use': {
+    ko: '확인한 기존 주소를 이 PC에서 사용', en: 'Use this verified address on this PC',
+    id: 'Gunakan alamat terverifikasi di PC ini', zh: '在此电脑使用已确认的地址', ja: '確認した既存アドレスをこのPCで使用',
+  },
+  'ext.local.confirm': {
+    ko: '이 주소가 이 PC의 매장 전용인지 직접 확인하세요. 다른 PC와 함께 사용하면 안 됩니다. 복사된 등록 기기는 먼저 해제하세요. 이 PC에서 사용하시겠습니까?\n{url}',
+    en: 'Verify that this address belongs only to the store on this PC. Do not share it with another PC. Revoke copied device registrations first. Use it on this PC?\n{url}',
+    id: 'Pastikan alamat ini hanya untuk toko di PC ini. Jangan gunakan bersama PC lain. Cabut registrasi perangkat yang disalin terlebih dahulu. Gunakan di PC ini?\n{url}',
+    zh: '请确认此地址仅用于本电脑的店铺，不与其他电脑共用。请先解除复制的设备注册。是否在此电脑使用？\n{url}',
+    ja: 'このアドレスがこのPCの店舗専用であることを確認してください。他のPCと共有せず、複製した端末登録は先に解除してください。このPCで使用しますか？\n{url}',
+  },
   'ext.oauth.button': {
     id: "Masuk dengan Cloudflare",
     ko: "Cloudflare로 로그인",

@@ -1,9 +1,18 @@
+import { relayConfigFingerprint } from '../src/external-access.js';
+import { createHash } from 'node:crypto';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { initializeStoreIfEmpty, openLiteDb, type OpenedLiteDb } from '@poscraft-lite/db';
 import { startLiteHubServer, type RunningHubServer } from '../src/index.js';
 import { TEST_ADMIN, adminSessionHeaders, grantManagerSettings, posSessionHeaders, webSessionHeaders } from './admin-session.js';
+
+let approvedRelay: string | null = null;
+const relayApproval = {
+  matches: (value: string) => approvedRelay === value,
+  approve: (value: string) => { approvedRelay = value; },
+};
+
 
 // 게이트웨이 보안 규칙 검증.
 // 진짜 중계 Worker 대신 "가짜 중계 서버"가 허브의 연결을 받아, 중계 프로토콜 메시지를 임의로 만들어 보낸다.
@@ -130,7 +139,7 @@ describe('사장님앱 외부 접속 — 게이트웨이 보안 규칙 (허용 �
 
     opened = openLiteDb(':memory:');
     initializeStoreIfEmpty(opened, { storeName: 'External Test Store', country: 'KR', seedSampleCatalog: true });
-    hub = await startLiteHubServer({ openedDb: opened, host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true });
+    hub = await startLiteHubServer({ relayInstallationId: 'qa-installation', relayApproval, openedDb: opened, host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true });
     base = `http://127.0.0.1:${hub.port}`;
     owner = await adminSessionHeaders(hub); // 점주의 웹 계정 (사장님앱도 이 계정으로 들어온다)
     manager = await posSessionHeaders(hub, '1001', '111111');
@@ -156,9 +165,10 @@ describe('사장님앱 외부 접속 — 게이트웨이 보안 규칙 (허용 �
     // 주소가 만들어진 상태를 DB 에 직접 만든다 (실제 배포 흐름은 relay.test.ts 에서 검증)
     opened.sqlite
       .prepare(
-        "insert into external_relay_config (id, worker_url, relay_secret, account_id, worker_name, updated_at) values ('MAIN', ?, ?, 'acc-1', 'test-store', ?)",
+        "insert into external_relay_config (id, worker_url, relay_secret, account_id, worker_name, updated_at, host_binding) values ('MAIN', ?, ?, 'acc-1', 'test-store', ?, ?)",
       )
-      .run(fakeRelayUrl, RELAY_SECRET, new Date().toISOString());
+      .run(fakeRelayUrl, RELAY_SECRET, new Date().toISOString(), createHash('sha256').update('qa-installation').digest('hex'));
+    relayApproval.approve(relayConfigFingerprint({ workerUrl: fakeRelayUrl, relaySecret: RELAY_SECRET, accountId: 'acc-1', workerName: 'test-store' }));
 
     expect(await refusal(put({}, { mode: 'RELAY' }))).toBe('403 OWNER_ONLY');
     expect(await refusal(put({ authorization: 'Bearer nope' }, { mode: 'RELAY' }))).toBe('403 OWNER_ONLY');
@@ -475,5 +485,48 @@ describe('사장님앱 외부 접속 — 게이트웨이 보안 규칙 (허용 �
     expect(s.connectionState).toBe('STOPPED');
     expect(s.publicUrl).toBeNull();
     expect(s.relayWorkerUrl).toBe(fakeRelayUrl); // 만든 주소는 남아 있어 토큰 없이 다시 켤 수 있다
+  });
+});
+
+
+describe('복제 중계 설정 연결 차단', () => {
+  it.each([null, 'another-pc', createHash('sha256').update('qa-installation').digest('hex')])('소유 증거 %s이면 시작 및 점주 ON 요청을 차단한다', async binding => {
+    approvedRelay = '0'.repeat(64); // 로컬에는 현재 주소가 승인됐지만 과거 DB 는 다른 중계 설정을 가진다.
+    const db = openLiteDb(':memory:');
+    initializeStoreIfEmpty(db, { storeName: 'Clone QA', country: 'KR', seedSampleCatalog: false });
+    db.sqlite.prepare("INSERT INTO external_relay_config (id,worker_url,relay_secret,account_id,worker_name,updated_at,host_binding) VALUES ('MAIN','http://127.0.0.1:9','synthetic','qa','cloned',?,?)").run(new Date().toISOString(), binding);
+    db.sqlite.prepare("INSERT INTO external_access_config(id,mode,updated_at) VALUES('MAIN','RELAY',?)").run(new Date().toISOString());
+    const server = await startLiteHubServer({ relayInstallationId: 'qa-installation', relayApproval, openedDb: db, host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true });
+    try {
+      const status = (await server.app.inject({ method: 'GET', url: '/api/external-access' })).json();
+      expect(status.connectionState).toBe('ERROR');
+      expect(status.publicUrl).toBeNull();
+      const owner = await adminSessionHeaders(server);
+      const on = await server.app.inject({ method: 'PUT', url: '/api/external-access', payload: { mode: 'RELAY' }, headers: owner, remoteAddress: '127.0.0.1' });
+      expect(on.statusCode).toBe(409);
+      expect(on.json().code).toBe('RELAY_HOST_MISMATCH');
+      const off = await server.app.inject({ method: 'PUT', url: '/api/external-access', payload: { mode: 'OFF' }, headers: owner, remoteAddress: '127.0.0.1' });
+      expect(off.statusCode).toBe(200);
+      const confirm = (headers: Record<string, string>, workerUrl = 'http://127.0.0.1:9') => server.app.inject({ method: 'POST', url: '/api/external-access/confirm-local', payload: { workerUrl, confirm: true }, headers, remoteAddress: '127.0.0.1' });
+      expect((await confirm({})).statusCode).toBe(403);
+      expect((await confirm(owner, 'https://wrong.invalid')).statusCode).toBe(409);
+      db.sqlite.prepare("INSERT INTO external_devices(device_id,token_hash,label,paired_by,created_at) VALUES ('legacy-device','synthetic-hash','QA','QA',?)").run(new Date().toISOString());
+      const devices = db.sqlite.prepare("SELECT * FROM external_devices").all();
+      if (binding === 'another-pc') {
+        expect((await confirm(owner)).statusCode).toBe(409);
+        expect(db.sqlite.prepare("SELECT host_binding FROM external_relay_config").pluck().get()).toBe(binding);
+        expect(db.sqlite.prepare("SELECT * FROM external_devices").all()).toEqual(devices);
+        return;
+      }
+      expect((await confirm(owner)).statusCode).toBe(200);
+      expect(db.sqlite.prepare("SELECT * FROM external_devices").all()).toEqual(devices);
+      expect(db.sqlite.prepare("SELECT host_binding FROM external_relay_config").pluck().get()).toBe(createHash('sha256').update('qa-installation').digest('hex'));
+      const saved = db.sqlite.prepare("SELECT relay_secret,worker_url FROM external_relay_config").get();
+      expect(saved).toEqual({ relay_secret: 'synthetic', worker_url: 'http://127.0.0.1:9' });
+      expect((await server.app.inject({ method: 'PUT', url: '/api/external-access', payload: { mode: 'RELAY' }, headers: owner, remoteAddress: '127.0.0.1' })).statusCode).toBe(200);
+      expect((await confirm(owner)).statusCode).toBe(409); // ON 상태에서는 소유 이전 불가
+
+
+    } finally { await server.close(); db.close(); }
   });
 });

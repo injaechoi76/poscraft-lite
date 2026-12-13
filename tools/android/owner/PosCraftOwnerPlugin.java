@@ -39,6 +39,15 @@ import com.getcapacitor.annotation.PermissionCallback;
     permissions = { @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }) }
 )
 public class PosCraftOwnerPlugin extends Plugin {
+    @PluginMethod public void credentialEnroll(PluginCall call) { OwnerCredentialVault.run(this,call,true); }
+    @PluginMethod public void credentialLogin(PluginCall call) { OwnerCredentialVault.run(this,call,false); }
+    @PluginMethod public void credentialSuspend(PluginCall call) { OwnerCredentialVault.generation++; call.resolve(); }
+    @PluginMethod public void credentialClear(PluginCall call) {
+        try {
+            OwnerCredentialVault.clear(getContext());
+            call.resolve();
+        } catch(Exception e){call.reject("VAULT_CLEAR_FAILED");}
+    }
 
     /**
      * 휴대폰 [뒤로] (2026-11-30 사용자 결정: 로그인 뒤 뒤로를 눌러도 로그인 화면으로 돌아가거나 앱이 닫히지 않는다):
@@ -94,11 +103,7 @@ public class PosCraftOwnerPlugin extends Plugin {
     @PluginMethod
     public void biometricAvailable(PluginCall call) {
         Context ctx = getContext();
-        boolean ok = BiometricManager.from(ctx).canAuthenticate(authenticators()) == BiometricManager.BIOMETRIC_SUCCESS;
-        if (!ok && Build.VERSION.SDK_INT < 30) {
-            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
-            ok = km != null && km.isDeviceSecure();
-        }
+        boolean ok = BiometricManager.from(ctx).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS;
         JSObject ret = new JSObject();
         ret.put("available", ok);
         call.resolve(ret);
@@ -236,6 +241,7 @@ public class PosCraftOwnerPlugin extends Plugin {
         Intent intent = getActivity().getIntent();
         Uri uri = intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData() : null;
         if (isPairLink(uri)) {
+            try { OwnerCredentialVault.clear(getContext()); } catch(Exception e) { call.reject("VAULT_CLEAR_FAILED");return; }
             ret.put("url", pairLinkUrl(uri));
             intent.setData(null);
         }
@@ -249,6 +255,7 @@ public class PosCraftOwnerPlugin extends Plugin {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
         Uri uri = intent.getData();
         if (!isPairLink(uri)) return;
+        try { OwnerCredentialVault.clear(getContext()); } catch(Exception e) { return; }
         String target = getBridge().getLocalUrl() + "/?pairLink=" + Uri.encode(pairLinkUrl(uri));
         getActivity().runOnUiThread(() -> getBridge().getWebView().loadUrl(target));
     }

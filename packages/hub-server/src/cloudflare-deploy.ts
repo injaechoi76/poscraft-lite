@@ -14,10 +14,10 @@ export interface CloudflareDeployInput {
   /** Worker 이름 = 주소의 첫 칸 */
   workerName: string;
   relaySecret: string;
-  /** 이 허브가 예전에 올린 Worker 이름 · 계정 (같은 이름이면 다시 올려도 되고, 이름이 바뀌면 같은 계정의 옛 것을 지운다) */
+  /** 이전 이름·계정. 복제 가능하므로 기존 Worker 덮어쓰기나 삭제의 근거로 쓰지 않는다 */
   previousWorkerName: string | null;
   previousAccountId?: string | null;
-  /** 이 매장(허브) 표시 — Worker 태그로 붙여, 매장 ID 를 바꿔 다시 만들 때 이 매장의 옛 Worker 만 골라 지운다 */
+  /** 배포별 독립 표시. 기존 Worker 의 소유권 증명으로 쓰지 않는다 */
   storeTag?: string | null;
   apiBase?: string;
 }
@@ -93,7 +93,7 @@ export async function deployRelayWorker(input: CloudflareDeployInput): Promise<C
   // 1) 토큰이 볼 수 있는 계정
   const accounts = await call<{ id: string; name: string }[]>('GET', '/accounts');
   if (!accounts.ok) fail('cf.step.accounts', accounts);
-  const account = accounts.result?.[0];
+  const account = accounts.result?.length === 1 ? accounts.result[0] : undefined;
   if (!account) {
     throw new CloudflareApiError('cf.noAccount', undefined, 400);
   }
@@ -103,6 +103,7 @@ export async function deployRelayWorker(input: CloudflareDeployInput): Promise<C
   const scripts = await call<{ id: string; tags?: string[] | null }[]>('GET', `${accountPath}/workers/scripts`);
   if (!scripts.ok) fail('cf.step.listWorkers', scripts);
   const sub = await call<{ subdomain: string }>('GET', `${accountPath}/workers/subdomain`);
+  if (!sub.ok && sub.status !== 404) fail('cf.step.subdomain', sub);
   const plan = planAccountSubdomain({
     accountName: account.name,
     currentSubdomain: sub.ok ? (sub.result?.subdomain ?? null) : null,
@@ -111,19 +112,18 @@ export async function deployRelayWorker(input: CloudflareDeployInput): Promise<C
     storeTag: input.storeTag,
     previousWorkerName: input.previousAccountId === account.id ? input.previousWorkerName : null,
   });
+  // 3) 같은 이름은 이전 설정이나 태그에 관계없이 덮어쓰지 않는다
+  const existing = (scripts.result ?? []).find((s) => s.id === input.workerName);
+  if (existing) {
+    throw new CloudflareApiError('cf.workerExists', { name: input.workerName }, 409);
+  }
+
+  // 목록이 페이지로 나뉘거나 오래된 경우에도 대상 이름의 부재를 개별 조회로 확인한다.
+  const target = await call<unknown>('GET', `${accountPath}/workers/scripts/${input.workerName}/settings`);
+  if (target.ok) throw new CloudflareApiError('cf.workerExists', { name: input.workerName }, 409);
+  if (target.status !== 404 || !/\(10007\)|\(10090\)/.test(target.errorText)) fail('cf.step.listWorkers', target);
   let accountSubdomain = plan.subdomain;
-  if (plan.action === 'rename') {
-    // 계정 이름을 계정 ID 로 맞춘다. Cloudflare 는 있는 이름을 덮어쓰지 않으므로(409 · 10036 "already has an associated subdomain")
-    // 지우고 새로 만든다. 새 이름을 못 만들면(이미 남이 쓰는 이름 등) 예전 이름을 되살리고 알린다 — 조용히 넘어가지 않는다
-    const removed = await call<unknown>('DELETE', `${accountPath}/workers/subdomain`);
-    if (!removed.ok) fail('cf.step.subdomainRename', removed);
-    const renamed = await call<{ subdomain: string }>('PUT', `${accountPath}/workers/subdomain`, { subdomain: plan.subdomain });
-    if (!renamed.ok) {
-      await call<unknown>('PUT', `${accountPath}/workers/subdomain`, { subdomain: plan.currentSubdomain });
-      fail('cf.step.subdomainRename', renamed);
-    }
-    accountSubdomain = renamed.result?.subdomain ?? plan.subdomain;
-  } else if (plan.action === 'create') {
+  if (plan.action === 'create') {
     // 계정 ID 를 먼저, 이미 남이 쓰는 이름이면 매장 ID 로
     let created = await call<{ subdomain: string }>('PUT', `${accountPath}/workers/subdomain`, { subdomain: plan.subdomain });
     if (!created.ok && plan.subdomain !== input.workerName) {
@@ -132,12 +132,6 @@ export async function deployRelayWorker(input: CloudflareDeployInput): Promise<C
     }
     if (!created.ok) fail('cf.step.subdomain', created);
     accountSubdomain = created.result?.subdomain ?? accountSubdomain;
-  }
-
-  // 3) 같은 이름의 Worker 가 이미 있고 우리가 올린 것이 아니면 덮어쓰지 않는다
-  const existing = (scripts.result ?? []).find((s) => s.id === input.workerName);
-  if (existing && input.previousWorkerName !== input.workerName && !(existing.tags ?? []).includes(RELAY_WORKER_TAG)) {
-    throw new CloudflareApiError('cf.workerExists', { name: input.workerName }, 409);
   }
 
   // 4) 스크립트 업로드 (Durable Object + 허브 연결 비밀)
@@ -162,11 +156,7 @@ export async function deployRelayWorker(input: CloudflareDeployInput): Promise<C
     );
     return call<unknown>('PUT', `${accountPath}/workers/scripts/${input.workerName}`, form);
   };
-  let uploaded = await upload(!existing);
-  if (!uploaded.ok && /migration/i.test(uploaded.errorText)) {
-    // 이미 올라가 있던 Worker(마이그레이션 적용됨) 또는 그 반대 — 반대 설정으로 한 번 더
-    uploaded = await upload(Boolean(existing));
-  }
+  const uploaded = await upload(true);
   if (!uploaded.ok) fail('cf.step.upload', uploaded);
 
   // 5) workers.dev 주소로 공개
@@ -176,23 +166,8 @@ export async function deployRelayWorker(input: CloudflareDeployInput): Promise<C
   });
   if (!enabled.ok) fail('cf.step.enable', enabled);
 
-  // 6) 이 매장이 예전에 올린 중계 Worker 정리 (매장 ID 를 바꿔 다시 만든 경우).
-  //    지우는 것: 이 매장 표시(storeTag)가 붙은 것 + 직전에 쓰던 Worker(같은 계정 · POSCraft 표시). 같은 계정의 다른 매장 주소는 건드리지 않는다.
-  //    실패해도 새 주소는 이미 동작하므로 무시한다.
-  const stale = (scripts.result ?? []).filter(
-    (s) =>
-      s.id !== input.workerName &&
-      (s.tags ?? []).includes(RELAY_WORKER_TAG) &&
-      ((input.storeTag && (s.tags ?? []).includes(input.storeTag)) ||
-        (s.id === input.previousWorkerName && input.previousAccountId === account.id)),
-  );
-  const removed: string[] = [];
-  for (const s of stale) {
-    const del = await call<unknown>('DELETE', `${accountPath}/workers/scripts/${encodeURIComponent(s.id)}?force=true`);
-    if (del.ok) removed.push(s.id);
-  }
-
-  return { accountId: account.id, accountSubdomain, workerName: input.workerName, removedWorkers: removed };
+  // 복제된 DB 의 이전 이름·허브 지문은 소유 증명이 아니다. 기존 Worker 는 자동 삭제하지 않는다.
+  return { accountId: account.id, accountSubdomain, workerName: input.workerName, removedWorkers: [] };
 }
 
 /** "store-owner@example.com's Account" → "store-owner" (Cloudflare 가 처음 workers.dev 이름을 정해 주는 방식과 같다). 못 만들면 null */
@@ -208,15 +183,7 @@ export function loginIdFromAccountName(name: string | undefined | null): string 
   return STORE_ID_PATTERN.test(id) ? id : null;
 }
 
-/**
- * 주소 둘째 칸(계정 workers.dev 이름) 정하기 — 주소는 매장ID.계정ID.workers.dev 를 목표로 한다:
- *  - 이름이 없으면 계정 ID(없으면 매장 ID)로 만든다
- *  - 이름이 계정 ID 와 다르면, 계정에 이 매장 것 말고 다른 Worker 가 없을 때 계정 ID 로 바꾼다.
- *    Cloudflare 에는 이 이름을 지우는 기능이 없어서, Worker 를 다 지워도 예전 이름이 남는다(2026-11-30 실제 계정에서 확인).
- *    다른 Worker(블로그 · 다른 매장 주소 등)가 있으면 그 주소까지 바뀌므로 그대로 둔다.
- *  - 예전 프로그램이 매장 ID 로 잘못 만든 이름(이 계정의 POSCraft Worker 이름과 같음)도 계정 ID 로 바꾼다
- * 매장주가 [로그인] · [주소 만들기]를 누를 때만 불린다 — 설치만 했을 때는 Cloudflare 에 아무것도 만들지 않는다.
- */
+/** 기존 계정 하위 도메인은 항상 보존하고, 없는 계정에서만 새 이름을 제안한다. */
 export function planAccountSubdomain(input: {
   accountName: string | undefined | null;
   currentSubdomain: string | null;
@@ -230,11 +197,6 @@ export function planAccountSubdomain(input: {
   const current = input.currentSubdomain;
   if (!current) return { subdomain: loginId ?? input.storeId, currentSubdomain: null, loginId, action: 'create' };
   if (!loginId || loginId === current) return { subdomain: current, currentSubdomain: current, loginId, action: 'keep' };
-  const ours = (s: { tags?: string[] | null }) => (s.tags ?? []).includes(RELAY_WORKER_TAG);
-  const thisStore = (s: { id: string; tags?: string[] | null }) =>
-    s.id === input.storeId || (ours(s) && ((input.storeTag && (s.tags ?? []).includes(input.storeTag)) || s.id === input.previousWorkerName));
-  const madeByOldVersion = input.scripts.some((s) => s.id === current && ours(s));
-  if (madeByOldVersion || input.scripts.every(thisStore)) return { subdomain: loginId, currentSubdomain: current, loginId, action: 'rename' };
   return { subdomain: current, currentSubdomain: current, loginId, action: 'keep' };
 }
 
@@ -243,11 +205,12 @@ export async function inspectRelayAccount(apiToken: string, storeId: string, api
   const base = apiBase ?? CLOUDFLARE_API_BASE;
   const accounts = await cf<{ id: string; name: string }[]>(base, apiToken, 'GET', '/accounts');
   if (!accounts.ok) fail('cf.step.accounts', accounts);
-  const account = accounts.result?.[0];
+  const account = accounts.result?.length === 1 ? accounts.result[0] : undefined;
   if (!account) throw new CloudflareApiError('cf.noAccount', undefined, 400);
   const scripts = await cf<{ id: string; tags?: string[] | null }[]>(base, apiToken, 'GET', `/accounts/${account.id}/workers/scripts`);
   if (!scripts.ok) fail('cf.step.listWorkers', scripts);
   const sub = await cf<{ subdomain: string }>(base, apiToken, 'GET', `/accounts/${account.id}/workers/subdomain`);
+  if (!sub.ok && sub.status !== 404) fail('cf.step.subdomain', sub);
   const plan = planAccountSubdomain({
     accountName: account.name,
     currentSubdomain: sub.ok ? (sub.result?.subdomain ?? null) : null,

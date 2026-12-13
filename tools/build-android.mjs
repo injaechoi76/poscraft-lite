@@ -74,7 +74,7 @@ for (const name of targets) {
   const javaDir = path.join(androidDir, 'app', 'src', 'main', 'java', ...pkg.split('.'));
   fs.mkdirSync(javaDir, { recursive: true });
   const javaFiles = [['PosCraftNativePlugin.java', ''], ['MainActivity.java', ''], ['UpdateRelaunchReceiver.java', '']];
-  if (cfg.owner) javaFiles.push(['PosCraftOwnerPlugin.java', 'owner'], ['OwnerWatchService.java', 'owner'], ['RemoteBridge.java', 'owner']);
+  if (cfg.owner) javaFiles.push(['PosCraftOwnerPlugin.java', 'owner'], ['OwnerCredentialVault.java', 'owner'], ['OwnerWatchService.java', 'owner'], ['RemoteBridge.java', 'owner']);
   // 매장에 세워 두는 기기(KDS · 테이블오더): 키오스크 잠금(기기 소유자 · 앱 고정)
   if (cfg.kiosk) javaFiles.push(['PosCraftKioskPlugin.java', 'kiosk'], ['KioskAdminReceiver.java', 'kiosk']);
   for (const [file, sub] of javaFiles) {
@@ -251,6 +251,7 @@ for (const name of targets) {
   }
 
   // 4) SDK 위치 · 웹 파일 복사 · 빌드
+  if (cfg.owner) fs.writeFileSync(manifestPath, fs.readFileSync(manifestPath,'utf8').replace('android:allowBackup="true"','android:allowBackup="false"'));
   fs.writeFileSync(path.join(androidDir, 'local.properties'), `sdk.dir=${SDK.replace(/\\/g, '\\\\').replace(/:/g, '\\:')}\n`);
   run('corepack', ['pnpm', 'exec', 'cap', 'sync', 'android'], appDir);
   run(`"${path.join(androidDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew')}"`, [RELEASE ? 'assembleRelease' : 'assembleDebug', '--no-daemon', '-q'], androidDir);

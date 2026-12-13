@@ -13,6 +13,10 @@ export interface WatchTexts {
 }
 
 interface OwnerPlugin {
+  credentialEnroll(o: { site: string; account: string; password: string; title: string }): Promise<void>;
+  credentialLogin(o: { site: string; account: string; title: string }): Promise<{ owner: unknown; sessionToken: string }>;
+  credentialClear(): Promise<void>;
+  credentialSuspend(): Promise<void>;
   biometricAvailable(): Promise<{ available: boolean }>;
   biometricVerify(o: { title: string; subtitle: string }): Promise<{ ok: boolean; error?: string }>;
   startWatch(o: { wsUrl: string; cookieUrl: string | null; userAgent: string; texts: WatchTexts }): Promise<{ started: boolean; notifications: boolean }>;
@@ -23,6 +27,19 @@ interface OwnerPlugin {
 
 const plugin = (): OwnerPlugin | null =>
   (window as unknown as { Capacitor?: { Plugins?: { PosCraftOwner?: OwnerPlugin } } }).Capacitor?.Plugins?.PosCraftOwner ?? null;
+
+export async function enrollCredential(site: string, account: string, password: string, title: string) {
+  const native = plugin();
+  if (!native) throw Error('BIOMETRIC_UNAVAILABLE');
+  await native.credentialEnroll({ site, account, password, title });
+}
+export async function loginCredential(site: string, account: string, title: string) {
+  const native = plugin();
+  if (!native) throw Error('BIOMETRIC_UNAVAILABLE');
+  return native.credentialLogin({ site, account, title });
+}
+export async function clearCredentials() { await plugin()?.credentialClear(); }
+export async function suspendCredential() { await plugin()?.credentialSuspend(); }
 
 /** 이 휴대폰에서 지문(또는 기기 잠금) 확인을 쓸 수 있는가 */
 export async function biometricAvailable(): Promise<boolean> {

@@ -407,6 +407,8 @@ export interface HubServerOptions {
   allowDefaultPins?: boolean;
   /** 테스트용: Cloudflare API 주소와 배포된 Worker 주소를 가짜로 바꾼다 */
   cloudflareApi?: CloudflareApiOverrides;
+  relayInstallationId?: string | null;
+  relayApproval?: { matches: (fingerprint: string) => boolean; approve: (fingerprint: string) => void };
   /** 설치 역할 — 2-PC 분리(MAIN_POS_ONLY · ADMIN_DB_ONLY)면 동기화가 켜진다 (기본 ALL_IN_ONE) */
   installRole?: InstallRole;
   /** 테스트용: 태블릿 설치의 ADB 포트(기본 5555) · ADB 열쇠 파일(기본 DB 옆 adb-key.pem, null = 메모리) */
@@ -3279,6 +3281,8 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
   });
 
   const externalAccess = registerExternalAccess(app, {
+    relayInstallationId: opts.relayInstallationId,
+    relayApproval: opts.relayApproval,
     clearExternalPush: staffAuth.clearExternalPush,
     openedDb: opts.openedDb,
     domain,

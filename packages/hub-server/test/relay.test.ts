@@ -6,6 +6,13 @@ import { TEST_ADMIN, adminSessionHeaders, posSessionHeaders } from './admin-sess
 import { startLiteHubServer, type RunningHubServer } from '../src/index.js';
 import { startWorkerHarness, type WorkerHarness } from './relay-harness.js';
 
+let approvedRelay: string | null = null;
+const relayApproval = {
+  matches: (value: string) => approvedRelay === value,
+  approve: (value: string) => { approvedRelay = value; },
+};
+
+
 /** 사장님앱 로그인 — 관리자 웹과 같은 계정 ID + 비밀번호 */
 const OWNER_APP = TEST_ADMIN;
 const GOOD_TOKEN = 'cf-good-token-0123456789abcdef';
@@ -52,6 +59,7 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
   let cfApi: FastifyInstance;
   let cfApiBase: string;
   let harness: WorkerHarness | null = null;
+  const previousHarnesses: WorkerHarness[] = [];
   let cookie = '';
   /** 기기 쿠키 + 사장님앱 PIN 로그인 세션 */
   let ownerSession: Record<string, string> = {};
@@ -65,6 +73,7 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
     /** Cloudflare 계정 이름 — 보통 "<이메일>'s Account" (계정 ID 를 여기서 만든다) */
     accountName: 'Store Owner',
     scripts: new Map<string, { tags: string[]; metadata: Record<string, unknown> }>(),
+    failedUploads: 0,
     uploads: [] as { name: string; metadata: Record<string, unknown>; script: string }[],
     subdomainEnabled: new Set<string>(),
   };
@@ -119,8 +128,16 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
       return reply.code(204).send();
     });
     cfApi.get('/accounts/acc-1/workers/scripts', async () => ok([...cf.scripts].map(([id, s]) => ({ id, tags: s.tags }))));
+    cfApi.get('/accounts/acc-1/workers/scripts/:name/settings', async (req, reply) => {
+      const name = (req.params as { name: string }).name;
+      return cf.scripts.has(name) ? ok({}) : reply.code(404).send({ success: false, errors: [{ code: 10007, message: 'Worker not found' }], result: null });
+    });
     cfApi.put('/accounts/acc-1/workers/scripts/:name', async (req, reply) => {
       const { name } = req.params as { name: string };
+      if (name === 'migration-clash') {
+        cf.failedUploads++;
+        return reply.code(400).send({ success: false, errors: [{ code: 10079, message: 'migration conflict' }], result: null });
+      }
       const raw = (req.body as Buffer).toString('utf8');
       const part = (field: string) => new RegExp(`name="${field}"[^\\r\\n]*\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\n([\\s\\S]*?)\\r\\n--`).exec(raw)?.[1] ?? '';
       const metadata = JSON.parse(part('metadata')) as Record<string, unknown>;
@@ -133,7 +150,7 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
       cf.uploads.push({ name, metadata, script });
       cf.scripts.set(name, { tags: (metadata.tags as string[]) ?? [], metadata });
       const secret = (metadata.bindings as { type: string; name: string; text?: string }[]).find((b) => b.name === 'RELAY_SECRET')!.text!;
-      await harness?.close();
+      if (harness) previousHarnesses.push(harness); // 신규 주소 생성은 기존 Worker 를 종료하지 않는다.
       harness = await startWorkerHarness(script, secret);
       return ok({ id: name });
     });
@@ -151,7 +168,7 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
 
     opened = openLiteDb(':memory:');
     initializeStoreIfEmpty(opened, { storeName: 'Relay Test Store', country: 'ID', seedSampleCatalog: true });
-    hub = await startLiteHubServer({
+    hub = await startLiteHubServer({ relayInstallationId: 'qa-installation', relayApproval,
       openedDb: opened,
       host: '127.0.0.1',
       port: 0,
@@ -164,8 +181,10 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
   });
 
   afterAll(async () => {
+    await Promise.all([harness?.close(), ...previousHarnesses.map(previous => previous.close())]);
+    hub.app.server.closeAllConnections();
     await hub.close();
-    await harness?.close();
+    cfApi.server.closeAllConnections();
     await cfApi.close();
   });
 
@@ -331,56 +350,33 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
     expect((await status()).publicUrl).toBe(w);
   });
 
-  it('같은 매장 ID 로 다시 만들 수 있고(비밀 교체), 계정에 원래 있던 남의 Worker 는 덮어쓰지 않는다', async () => {
+  it('기존 주소는 같은 지문·이전 이름·POSCraft 태그가 있어도 덮어쓰지 않는다', async () => {
     cf.scripts.set('my-blog', { tags: [], metadata: {} });
-    const clash = await deploy({ apiToken: GOOD_TOKEN, storeId: 'my-blog' });
-    expect(clash.status).toBe(409);
-    expect(cf.uploads.some((u) => u.name === 'my-blog')).toBe(false);
-
     const before = cf.uploads.length;
-    const again = await deploy({ apiToken: GOOD_TOKEN, storeId: 'ktteok-smg' });
-    expect(again.status).toBe(200);
-    expect(cf.uploads.length).toBe(before + 1);
-    const latest = cf.uploads.at(-1)!;
-    expect(latest.metadata.migrations).toBeUndefined(); // 이미 적용된 마이그레이션은 다시 보내지 않는다
-    const secretOf = (u: (typeof cf.uploads)[number]) =>
-      (u.metadata.bindings as { name: string; text?: string }[]).find((b) => b.name === 'RELAY_SECRET')!.text;
-    expect(secretOf(latest)).not.toBe(secretOf(cf.uploads[0]!));
+    for (const storeId of ['my-blog', 'ktteok-smg']) {
+      expect((await deploy({ apiToken: GOOD_TOKEN, storeId })).status).toBe(409);
+    }
+    expect(cf.uploads.length).toBe(before);
     await running();
     expect(harness!.hubConnections()).toBe(1);
   });
 
-  it('주소 둘째 칸은 로그인한 계정 ID — 예전 버전이 매장 ID 로 만든 이름은 바로잡고, 이 매장의 옛 Worker 만 지운다', async () => {
-    cf.accountName = "Alex.Owner@gmail.com's Account";
+  it('새 주소를 만들어도 이전 Worker 와 계정 하위 도메인을 보존한다', async () => {
+    cf.accountName = "store-owner@example.com's Account";
     cf.scripts.set('other-store', { tags: ['poscraft-lite', 'poscraft-store-hub-other'], metadata: {} });
-
-    // 토큰 방법 미리보기: 지금 이름 ktteok-smg 는 예전 버전이 매장 ID 로 만든 것 → 계정 ID 로 바꿀 예정 (읽기만)
     const peek = await post('/api/external-access/relay/account', { apiToken: GOOD_TOKEN, storeId: 'ktteok-smg2' }, owner);
     expect(peek.status).toBe(200);
-    expect(await peek.json()).toEqual({ accountSubdomain: 'alex-owner', action: 'rename' });
-    expect(cf.accountSubdomain).toBe('ktteok-smg');
-    expect(await refusal(post('/api/external-access/relay/account', { apiToken: GOOD_TOKEN }, cashier))).toBe('403 OWNER_ONLY');
-
-    // 매장 ID 를 바꿔 다시 만들기 → 매장ID2.alex-owner, 직전 Worker(ktteok-smg)는 지우고 남의 것(my-blog · other-store)은 둔다
+    expect(await peek.json()).toEqual({ accountSubdomain: 'ktteok-smg', action: 'keep' });
+    const oldTags = [...cf.scripts.get('ktteok-smg')!.tags];
     expect((await deploy({ apiToken: GOOD_TOKEN, storeId: 'ktteok-smg2' })).status).toBe(200);
-    expect(cf.accountSubdomain).toBe('alex-owner');
-    expect(cf.scripts.has('ktteok-smg')).toBe(false);
+    expect(cf.accountSubdomain).toBe('ktteok-smg');
+    expect(cf.scripts.has('ktteok-smg')).toBe(true);
     expect(cf.scripts.has('my-blog')).toBe(true);
     expect(cf.scripts.has('other-store')).toBe(true);
-    expect((cf.uploads.at(-1)!.metadata.tags as string[]).some((t) => t.startsWith('poscraft-store-hub-'))).toBe(true);
-
-    // 다시 원래 매장 ID 로 → 이름은 그대로(alex-owner), 이 매장 표시가 붙은 ktteok-smg2 는 지운다
-    expect((await deploy({ apiToken: GOOD_TOKEN, storeId: 'ktteok-smg' })).status).toBe(200);
-    expect(cf.accountSubdomain).toBe('alex-owner');
-    expect(cf.scripts.has('ktteok-smg2')).toBe(false);
-    expect(cf.scripts.has('other-store')).toBe(true);
-
-    // 처음 Workers 를 쓰는 계정은 계정 ID 로 만든다
-    cf.accountSubdomain = null;
-    expect((await deploy({ apiToken: GOOD_TOKEN, storeId: 'ktteok-smg' })).status).toBe(200);
-    expect(cf.accountSubdomain).toBe('alex-owner');
+    const tags = cf.uploads.at(-1)!.metadata.tags as string[];
+    expect(tags.some(t => t.startsWith('poscraft-store-hub-'))).toBe(true);
+    expect(tags).not.toEqual(oldTags);
     await running();
-    cf.scripts.delete('other-store');
     cf.accountName = 'Store Owner';
   });
 
@@ -395,4 +391,27 @@ describe('사장님앱 외부 접속 — 매장주 Cloudflare 계정의 중계 W
     expect((await post('/api/external-access/relay/zones', { apiToken: GOOD_TOKEN }, owner)).status).toBe(404);
     expect((await post('/api/external-access/relay/custom-domain/clear', {}, owner)).status).toBe(404);
   });
+  it('신규 배포의 migration 충돌은 PUT 재시도 없이 중단한다', async () => {
+    const before = opened.sqlite.prepare("SELECT * FROM external_relay_config").get();
+    expect((await deploy({ apiToken: GOOD_TOKEN, storeId: 'migration-clash' })).status).toBe(400);
+    expect(cf.failedUploads).toBe(1);
+    expect(opened.sqlite.prepare("SELECT * FROM external_relay_config").get()).toEqual(before);
+    expect(cf.scripts.has('migration-clash')).toBe(false);
+  });
+
+  it('정상 설치 재시작은 같은 주소·키·등록을 유지하고 자동 재연결한다', async () => {
+    const before = opened.sqlite.prepare("SELECT * FROM external_relay_config").get();
+    const devices = opened.sqlite.prepare("SELECT * FROM external_devices").all();
+    const uploads = cf.uploads.length;
+    await hub.close();
+    hub = await startLiteHubServer({ relayInstallationId: 'qa-installation', relayApproval, openedDb: opened,
+      host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true,
+      cloudflareApi: { apiBase: cfApiBase, workerUrlFor: () => harness!.url } });
+    base = `http://127.0.0.1:${hub.port}`;
+    await running();
+    expect(opened.sqlite.prepare("SELECT * FROM external_relay_config").get()).toEqual(before);
+    expect(opened.sqlite.prepare("SELECT * FROM external_devices").all()).toEqual(devices);
+    expect(cf.uploads.length).toBe(uploads);
+  });
+
 });

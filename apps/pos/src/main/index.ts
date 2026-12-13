@@ -2,7 +2,8 @@ import dgram from 'node:dgram';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, safeStorage } from 'electron';
+import { loadRelayIdentity } from './relay-identity.js';
 import {
   DiscoveryBeaconSchema,
   LITE_NETWORK_DEFAULTS,
@@ -284,7 +285,10 @@ async function createWindows() {
       role === 'ADMIN_DB_ONLY' ? LITE_NETWORK_DEFAULTS.ADMIN_SERVER_PORT : LITE_NETWORK_DEFAULTS.MAIN_POS_PORT;
 
     const senderFile = resourcesDir && path.join(resourcesDir, 'approval-sender.txt');
+    const relayIdentity = loadRelayIdentity(path.join(process.env.LOCALAPPDATA ?? app.getPath('appData'), 'POSCraft-Lite-Relay'), safeStorage);
     hub = await startLiteHubServer({
+      relayInstallationId: relayIdentity?.installationId,
+      relayApproval: relayIdentity?.approval,
       ...(senderFile && existsSync(senderFile) ? { approvalSender: readFileSync(senderFile, 'utf8').trim() } : {}),
       openedDb,
       host: '0.0.0.0',

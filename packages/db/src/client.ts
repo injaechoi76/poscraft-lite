@@ -540,6 +540,7 @@ export function normalizeLegacyTableLabels(opened: { sqlite: Database.Database }
 function ensureRelayCustomHostnameColumn(sqlite: Database.Database): void {
   const cols = (sqlite.prepare('PRAGMA table_info(external_relay_config)').all() as { name: string }[]).map((c) => c.name);
   if (!cols.includes('custom_hostname')) sqlite.exec('ALTER TABLE external_relay_config ADD COLUMN custom_hostname TEXT');
+  if (!cols.includes('host_binding')) sqlite.exec('ALTER TABLE external_relay_config ADD COLUMN host_binding TEXT');
 }
 
 /**

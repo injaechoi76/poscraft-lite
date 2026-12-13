@@ -144,6 +144,7 @@ export async function startWorkerHarness(scriptSource: string, relaySecret: stri
     },
     async close() {
       for (const ws of accepted.keys()) (ws.real as { terminate?: () => void } | null)?.terminate?.();
+      app.server.closeAllConnections();
       await app.close();
     },
   };

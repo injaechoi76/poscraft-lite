@@ -1,7 +1,10 @@
+import { PLAY, displayHub } from '../../../tools/android/owner/flavor';
+import { clearCredentials, loginCredential, suspendCredential } from './owner-native';
 import {
   DiscoveryBeaconSchema,
   LITE_NETWORK_DEFAULTS,
   buildPinnedIdentityFromBeacon,
+  clearBrowserPinnedHub,
   diagnoseAndConnectHub,
   loadBrowserPinnedHub,
   parsePairingQueryParams,
@@ -101,6 +104,7 @@ export interface OwnerBootstrapDto {
   paymentTestMode: string;
   serverTime: string;
   today: {
+    approvalPush?: boolean;
     saleDate: string;
     dayStatus: string;
     netSales: number;
@@ -206,19 +210,25 @@ const BIO_SAVED_USER_KEY = 'poscraft_lite_owner_bio_user';
 const SESSION_KEY = 'poscraft_lite_owner_session';
 /** 허브가 세션을 더는 받지 않을 때(허브 재시작 · 만료 · 퇴사 처리) 화면에 알리는 이벤트 */
 export const OWNER_SESSION_ENDED_EVENT = 'poscraft-lite-owner-session-ended';
+export const delivery = () => (window as unknown as {
+  PlayDelivery?: { postMessage(s: string): void; onmessage: ((event: MessageEvent<string>) => void) | null };
+}).PlayDelivery;
 
 /** 사장님앱 PIN 로그인 세션 토큰. 빠른 재진입을 위해 이 기기에 보관하고, 유효한지는 허브가 요청마다 확인한다 */
 let sessionToken: string | null = window.localStorage.getItem(SESSION_KEY);
 const setSessionToken = (token: string | null) => {
+  if (PLAY && token !== sessionToken) delivery()?.postMessage('reset');
   sessionToken = token;
   if (token) window.localStorage.setItem(SESSION_KEY, token);
   else window.localStorage.removeItem(SESSION_KEY);
 };
 
 const initialPair = parsePairingQueryParams(window.location.search);
+export const remotePlay = PLAY && location.protocol === 'https:' && location.hostname.endsWith('.workers.dev');
 
 let hubUrl = (() => {
-  if (initialPair.explicitUrl) return initialPair.explicitUrl;
+  if (remotePlay) return location.origin;
+  if (!PLAY && initialPair.explicitUrl) return initialPair.explicitUrl;
   // 외부 주소(https) 로 연 사장님 화면은 그 주소가 곧 허브다 — 등록 직후처럼 ?hub= 없이 열려도 같은 주소로 부른다
   if (window.location.protocol === 'https:' && window.location.hostname !== 'localhost') return window.location.origin;
   const pinned = loadBrowserPinnedHub();
@@ -232,9 +242,49 @@ export function setApiLang(lang: UiLang): void {
   apiLang = lang;
 }
 
+function resetChangedLanHub(next: ReturnType<typeof buildPinnedIdentityFromBeacon>) {
+  void clearCredentials().catch(() => {});
+  // The old IP may already point to a different store. Never send a logout token there.
+  setSessionToken(null);
+  delivery()?.postMessage('reset');
+  localStorage.removeItem(BIO_SAVED_USER_KEY);
+  localStorage.removeItem('poscraft.owner.seenAlerts');
+  forgetRelay();
+  hubUrl = next.fixedHubUrl;
+  saveBrowserPinnedHub(next);
+  localStorage.setItem(HUB_KEY, hubUrl);
+  window.dispatchEvent(new Event(OWNER_SESSION_ENDED_EVENT));
+  window.location.replace(window.location.pathname + '?stay=1');
+}
+
+async function verifyPlayLan(url: string, requiresPinned = !!sessionToken) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  const response = await fetch(url + '/api/discover', {
+    cache: 'no-store', redirect: 'error', credentials: 'omit', signal: controller.signal,
+  }).finally(() => clearTimeout(timer));
+  if (!response.ok) throw Error('OFFLINE');
+  const beacon = DiscoveryBeaconSchema.parse(await response.json());
+  const pin = loadBrowserPinnedHub();
+  const next = buildPinnedIdentityFromBeacon(url, beacon);
+  if ((pin && (pin.fixedHubUrl !== url || pin.hubUid !== next.hubUid || pin.storeCode !== next.storeCode))
+      || (requiresPinned && (!pin || !next.hubUid || next.hubUid === 'HUB-DEFAULT'))) {
+    resetChangedLanHub(next);
+    throw Object.assign(Error('STAFF_LOGIN_REQUIRED'), { status: 401 });
+  }
+  saveBrowserPinnedHub(next);
+}
+
 async function ownerFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  if (remotePlay && hubUrl !== location.origin) throw Error('ORIGIN');
   const sentToken = sessionToken;
+  const sentHub = hubUrl;
+  if (PLAY && !remotePlay && (sentToken || path === '/api/owner/login')) {
+    await verifyPlayLan(sentHub, !!sentToken);
+    if (sentHub !== hubUrl || (path !== '/api/auth/logout' && sentToken !== sessionToken)) throw Object.assign(Error('SESSION_CHANGED'), { status: 401 });
+  }
   const res = await fetch(`${hubUrl}${path}`, {
+    ...(PLAY ? { redirect: 'error', cache: 'no-store' } as const : {}),
     ...init,
     headers: {
       ...(init?.body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -243,6 +293,7 @@ async function ownerFetch<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
+  if (PLAY && (sentHub !== hubUrl || sentToken !== sessionToken)) throw Object.assign(Error('SESSION_CHANGED'), { status: 401 });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     let code = '';
@@ -271,18 +322,19 @@ export const ownerApi = {
   getSavedBiometricUser(): OwnerAuthUser | null {
     try {
       const raw = window.localStorage.getItem(BIO_SAVED_USER_KEY);
-      return raw ? (JSON.parse(raw) as OwnerAuthUser) : null;
+      const saved = raw ? JSON.parse(raw) : null;
+      return saved?.site === hubUrl && saved?.account ? saved.user as OwnerAuthUser : null;
     } catch {
       return null;
     }
   },
 
-  saveBiometricUser(user: OwnerAuthUser | null) {
+  saveBiometricUser(user: OwnerAuthUser | null, account?: string) {
     if (!user) {
       window.localStorage.removeItem(BIO_SAVED_USER_KEY);
       return;
     }
-    window.localStorage.setItem(BIO_SAVED_USER_KEY, JSON.stringify(user));
+    window.localStorage.setItem(BIO_SAVED_USER_KEY, JSON.stringify({ user, site: hubUrl, account }));
   },
 
   /** 관리자 웹과 같은 계정 ID + 비밀번호로 로그인 (사장님앱 PIN 로그인은 없다) */
@@ -294,6 +346,24 @@ export const ownerApi = {
     setSessionToken(res.sessionToken ?? null);
     return res.owner;
   },
+  async loginBiometric(title: string): Promise<OwnerAuthUser> {
+    const site = hubUrl;
+    const saved = JSON.parse(localStorage.getItem(BIO_SAVED_USER_KEY) ?? 'null');
+    if (!saved?.account || saved.site !== site) throw Error('PASSWORD_LOGIN_REQUIRED');
+    if (new URL(site).protocol === 'http:') await verifyPlayLan(site);
+    const result = await loginCredential(site, saved.account, title);
+    if (hubUrl !== site) throw Error('SESSION_CHANGED');
+    setSessionToken(result.sessionToken);
+    return result.owner as OwnerAuthUser;
+  },
+  async registerApprovalPush(grant: string) {
+    const current = sessionToken;
+    if (!current) return false;
+    const result = await ownerFetch<{ok: boolean}>('/api/owner/prefs', {
+      method: 'PUT', body: JSON.stringify({ approvalPush: grant }),
+    });
+    return result.ok && current === sessionToken;
+  },
 
   // ── 태블릿 관리 (매장 와이파이 안에서만 — 외부 주소로 열면 허브가 LAN_ONLY 로 거절한다) ──
   /** 외부 접속 주소(https)로 열려 있는지 — 태블릿 관리는 같은 공유기에서만 된다 */
@@ -301,29 +371,35 @@ export const ownerApi = {
 
   /** 계산대가 가진 앱 최신 버전 (매장 공유기 안에서만 — 외부 접속에는 열려 있지 않다) */
   async listApkLatest(): Promise<{ file: string; versionName: string }[]> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     return (await ownerFetch<{ apps: { file: string; versionName: string }[] }>('/api/apk/latest')).apps;
   },
 
   async listDeviceKiosk(): Promise<DeviceKioskRow[]> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     return (await ownerFetch<{ devices: DeviceKioskRow[] }>('/api/owner/devices/kiosk')).devices;
   },
 
   /** 기기 하나에 잠그기 · 풀기 · 기기 소유자 해제 (풀기 · 해제는 설정 권한 PIN) */
   /** 기기 기록 지우기 (오래된 · 바뀐 기기) */
   async deleteDevice(deviceId: string): Promise<void> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     await ownerFetch(`/api/owner/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
   },
 
   async sendKioskCommand(deviceId: string, action: KioskActionDto, auth?: PinAuth): Promise<void> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     await ownerFetch(`/api/owner/devices/${encodeURIComponent(deviceId)}/kiosk`, { method: 'POST', body: JSON.stringify({ action, ...(auth ? { auth } : {}) }) });
   },
 
   /** 같은 공유기에서 무선 디버깅(5555)이 열린 태블릿 찾기 — 찾기는 계산대(허브)가 한다 */
   async scanTablets(auth?: PinAuth): Promise<TabletScanRow[]> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     return (await ownerFetch<{ devices: TabletScanRow[] }>('/api/owner/tablets/scan', { method: 'POST', body: JSON.stringify({ auth }) })).devices;
   },
 
   async probeTablet(auth: PinAuth | undefined, ip: string): Promise<TabletProbeDto> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     return ownerFetch('/api/owner/tablets/probe', { method: 'POST', body: JSON.stringify({ auth, ip }) });
   },
 
@@ -336,11 +412,13 @@ export const ownerApi = {
     setHome: boolean;
     deviceOwner: boolean;
   }): Promise<TabletSetupStepDto[]> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     return (await ownerFetch<{ steps: TabletSetupStepDto[] }>('/api/owner/tablets/setup', { method: 'POST', body: JSON.stringify(body) })).steps;
   },
 
   /** 테이블오더 태블릿에 지정할 테이블 목록 */
   async listTables(): Promise<{ tableId: string; label: string }[]> {
+    if (PLAY) throw new Error('UNSUPPORTED');
     const boot = await ownerFetch<{ tables?: { tableId: string; label: string }[] }>('/api/store/bootstrap');
     return (boot.tables ?? []).map((tb) => ({ tableId: tb.tableId, label: tb.label }));
   },
@@ -356,15 +434,18 @@ export const ownerApi = {
 
   /** 허브의 세션을 끝내고 이 기기에 보관한 토큰을 지운다 */
   async logout(): Promise<void> {
-    if (sessionToken) await ownerFetch('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {});
+    void suspendCredential();
+    if (PLAY) delivery()?.postMessage('reset');
+    const pending = sessionToken ? ownerFetch('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}) : Promise.resolve();
     setSessionToken(null);
+    await pending;
   },
 
   async loadBootstrap(): Promise<OwnerBootstrapDto> {
     const fetchLive = async (): Promise<OwnerBootstrapDto> => {
       const [boot, rawBeacon] = await Promise.all([
         ownerFetch<Omit<OwnerBootstrapDto, 'hubUrl' | 'connectedToHub'>>('/api/owner/bootstrap'),
-        ownerFetch<unknown>('/api/discover').catch(() => null),
+        PLAY && !remotePlay ? null : ownerFetch<unknown>('/api/discover').catch(() => null),
       ]);
       let pinnedHub = loadBrowserPinnedHub();
       if (rawBeacon) {
@@ -392,16 +473,23 @@ export const ownerApi = {
       // 허브에는 닿았지만 로그인·권한 문제로 거절된 것이면 허브 찾기를 다시 하지 않는다
       const status = (e as { status?: number }).status;
       if (status === 401 || status === 403) throw e;
+      if (PLAY && hubUrl.startsWith('https://')) throw e;
       const storedPin = loadBrowserPinnedHub();
       // APK 면 허브의 자동 찾기 신호(UDP)로 먼저 찾아본다 (브라우저면 아무 일도 하지 않는다)
       const nativeHub = await discoverHubNative();
       const diag = await diagnoseAndConnectHub({
-        explicitUrl: new URLSearchParams(window.location.search).get('hub') ?? nativeHub.url,
+        explicitUrl: PLAY ? nativeHub.url : new URLSearchParams(window.location.search).get('hub') ?? nativeHub.url,
         lastKnownUrl: window.localStorage.getItem(HUB_KEY),
         pinnedIdentity: storedPin,
         currentHostname: nativeHub.deviceIp ?? window.location.hostname,
       });
       if (diag.ok) {
+        if (PLAY && (diag.discovery.hubUrl !== hubUrl ||
+          (storedPin && (diag.discovery.updatedPin.hubUid !== storedPin.hubUid ||
+            diag.discovery.updatedPin.storeCode !== storedPin.storeCode)))) {
+          resetChangedLanHub(diag.discovery.updatedPin);
+          throw Object.assign(Error('STAFF_LOGIN_REQUIRED'), { status: 401 });
+        }
         hubUrl = diag.discovery.hubUrl;
         saveBrowserPinnedHub(diag.discovery.updatedPin);
         window.localStorage.setItem(HUB_KEY, diag.discovery.hubUrl);
@@ -419,6 +507,7 @@ export const ownerApi = {
     if (!isBundledApkPage()) return 'NONE';
     // 외부 주소 화면에서 휴대폰 [뒤로]로 돌아왔다(네이티브가 ?stay=1 로 연다) — 다시 넘기지 않고 로그인 화면에 머문다
     const params = new URLSearchParams(window.location.search);
+    if (PLAY && params.get('reset') === '1') await this.disconnectPlay();
     if (params.get('stay') === '1') {
       window.history.replaceState(null, '', window.location.pathname);
       return 'NONE';
@@ -426,10 +515,18 @@ export const ownerApi = {
     // 등록 QR 로 앱이 열렸으면 그 등록 링크부터 (🔗 서버 칸에 붙여 넣은 것과 같다)
     const launched = parseExternalLink((await takeLaunchLink()) ?? '');
     if (launched?.pairPath) {
+      if (PLAY) await this.disconnectPlay();
       openExternal(launched);
       return 'REMOTE';
     }
-    const nativeHub = await discoverHubNative();
+    const nativeHub = PLAY && savedRelayOrigin() ? { url: null } : await discoverHubNative();
+    if (PLAY && !savedRelayOrigin() && (nativeHub.url || sessionToken)) {
+      try {
+        await verifyPlayLan((nativeHub.url || hubUrl).replace(/\/+$/, ''));
+      } catch {
+        return 'OFFLINE';
+      }
+    }
     if (nativeHub.url) {
       hubUrl = nativeHub.url.replace(/\/+$/, '');
       window.localStorage.setItem(HUB_KEY, hubUrl);
@@ -453,6 +550,15 @@ export const ownerApi = {
 
   /** 'REMOTE' 면 외부 주소(또는 1회용 등록 링크)로 화면을 넘겼다 */
   async setManualHubUrl(inputUrl: string): Promise<'LAN' | 'REMOTE'> {
+    await clearCredentials();
+    this.saveBiometricUser(null);
+    if (PLAY) {
+      await this.disconnectPlay();
+      if (remotePlay) {
+        delivery()?.postMessage('local');
+        return 'REMOTE';
+      }
+    }
     const external = parseExternalLink(inputUrl);
     if (external) {
       openExternal(external);
@@ -462,14 +568,25 @@ export const ownerApi = {
     const normalized = /^https?:\/\//i.test(trimmed)
       ? trimmed
       : `http://${trimmed}${trimmed.includes(':') ? '' : `:${LITE_NETWORK_DEFAULTS.MAIN_POS_PORT}`}`;
+    if (PLAY && !/^http:\/\/[\w.:-]+$/i.test(normalized)) throw Error(t('err.hubNoResponse', apiLang, { url: displayHub(normalized) }));
     const check = await diagnoseAndConnectHub({ explicitUrl: normalized, enableFullSubnetScan: false });
     if (!check.ok) {
-      throw new Error(t('err.hubNoResponse', apiLang, { url: normalized }));
+      throw new Error(t('err.hubNoResponse', apiLang, { url: displayHub(normalized) }));
     }
     hubUrl = check.discovery.hubUrl;
     saveBrowserPinnedHub(check.discovery.updatedPin);
     window.localStorage.setItem(HUB_KEY, hubUrl);
+    if (PLAY) window.location.reload();
     return 'LAN';
+  },
+  async disconnectPlay() {
+    if (!PLAY) return;
+    await this.logout();
+    this.saveBiometricUser(null);
+    clearBrowserPinnedHub();
+    forgetRelay();
+    localStorage.removeItem(HUB_KEY);
+    localStorage.removeItem('poscraft.owner.seenAlerts');
   },
 
   async toggleSoldOut(productId: string, soldOutYn: boolean, actorName: string): Promise<void> {

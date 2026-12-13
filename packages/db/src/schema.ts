@@ -427,6 +427,8 @@ export const externalRelayConfig = sqliteTable('external_relay_config', {
   workerName: text('worker_name').notNull(),
   /** 매장주 본인 도메인 주소(예: pos.mystore.com) — 비어 있으면 workers.dev 주소를 쓴다 */
   customHostname: text('custom_hostname'),
+  /** OS 보호된 설치별 난수의 해시. DB 복제본은 별도 로컬 증명 없이는 연결하지 않는다. */
+  hostBinding: text('host_binding'),
   updatedAt: text('updated_at').notNull(),
 });
 

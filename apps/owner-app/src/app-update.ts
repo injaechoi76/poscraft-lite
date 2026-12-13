@@ -1,3 +1,4 @@
+import { PLAY } from '../../../tools/android/owner/flavor';
 // 앱 업데이트 (APK 인앱 업데이트) — 메인 계산대가 가진 최신 APK 를 같은 공유기에서 받아 설치한다 (인터넷 · 스토어 없음).
 // 허브 GET /api/apk/latest 의 버전 번호가 이 앱보다 크면 /downloads/<파일> 을 받고, 네이티브(PosCraftNative.installUpdate)가
 // SHA-256 · 패키지 이름 · 버전을 확인한 뒤 설치한다. 기기 소유자(잠긴 매장 태블릿)는 확인 없이, 그 밖의 기기는 안드로이드 확인 창을 거친다.
@@ -56,6 +57,7 @@ export async function hardwareIdLabel(): Promise<string | undefined> {
 
 /** 계산대에 이 앱의 새 버전이 있으면 돌려준다 */
 export async function findUpdate(hubUrl: string): Promise<{ info: AppInfo; latest: ApkLatest } | null> {
+  if (PLAY) return null;
   const info = await appInfo();
   if (!info) return null;
   try {
@@ -71,6 +73,7 @@ export async function findUpdate(hubUrl: string): Promise<{ info: AppInfo; lates
 
 /** 새 APK 를 받아 설치한다 (성공하면 앱이 새 버전으로 다시 켜진다). 실패하면 오류 코드를 던진다 — NEED_PERMISSION · CHECKSUM · NOT_NEWER … */
 export async function installUpdate(hubUrl: string, latest: ApkLatest): Promise<void> {
+  if (PLAY) throw new Error('UNSUPPORTED');
   const p = plugin();
   if (!p?.installUpdate) throw new Error('UNSUPPORTED');
   await p.installUpdate({ url: `${hubUrl.replace(/\/+$/, '')}${latest.url}`, sha256: latest.sha256 });
@@ -100,6 +103,7 @@ export function updateCheckPlan(recheckKey: string | undefined): { firstDelayMs:
  * recheckKey: 값이 바뀔 때마다 다시 확인한다 (사장님앱이 로그인 화면 ↔ 홈을 오갈 때).
  */
 export function useAppUpdate(hubUrl: string | null, isQuiet: () => boolean, recheckKey?: string) {
+  if (PLAY) hubUrl = null;
   const [offer, setOffer] = useState<ApkLatest | null>(null);
   const [deviceOwner, setDeviceOwner] = useState(false);
   const [busy, setBusy] = useState(false);

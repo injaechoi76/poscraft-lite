@@ -259,6 +259,14 @@ export function ExternalAccessCard({ lang, onToast }: { lang: UiLang; onToast: (
         </div>
       )}
 
+      {shownAddress && status?.canConfirmLocalRelay && !status.localRelayConfirmed && !isOn && (
+        <button type="button" disabled={locked} className={primaryBtn} onClick={() => {
+          if (window.confirm(t('ext.local.confirm', { url: shownAddress }))) {
+            void run('ext.local.use', async () => setStatus(await adminApi.confirmLocalRelay(shownAddress)));
+          }
+        }}>{t('ext.local.use')}</button>
+      )}
+
       {/* 주소 만들기 · 바꾸기 — 고른 방법만 보인다 */}
       <div className="space-y-3">
         <div className="text-xs font-extrabold text-slate-800">{t('ext.method.title')}</div>

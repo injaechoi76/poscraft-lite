@@ -443,6 +443,8 @@ export interface TwoPcSyncStatusDto {
 }
 
 export interface ExternalAccessStatusDto {
+  localRelayConfirmed: boolean;
+  canConfirmLocalRelay: boolean;
   mode: ExternalAccessMode;
   connectionState: 'STOPPED' | 'STARTING' | 'RUNNING' | 'ERROR';
   connectionMessage: string | null;
@@ -997,6 +999,10 @@ export const adminApi = {
 
   async getExternalAccess(): Promise<ExternalAccessStatusDto> {
     return hubFetch<ExternalAccessStatusDto>('/api/external-access');
+  },
+
+  async confirmLocalRelay(workerUrl: string): Promise<ExternalAccessStatusDto> {
+    return hubFetch<ExternalAccessStatusDto>('/api/external-access/confirm-local', { method: 'POST', body: JSON.stringify({ workerUrl, confirm: true }) });
   },
 
   async putExternalAccess(body: { auth?: OwnerPinAuth; mode: ExternalAccessMode }): Promise<ExternalAccessStatusDto> {

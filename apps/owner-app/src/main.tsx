@@ -1,3 +1,5 @@
+import { PLAY, displayHub } from '../../../tools/android/owner/flavor';
+import { delivery, remotePlay } from './api';
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CREDIT_LINE, UI_LANG_CODES, deviceDisplayName, pickLocalizedName, tableDisplayName, tr, type UiLang } from '@poscraft-lite/core';
@@ -10,7 +12,7 @@ import { useAppUpdate } from './app-update';
 import { createBootstrapRefresher, targetInputAfterRefresh } from './refresh';
 import { OWNER_SESSION_ENDED_EVENT, ownerApi, setApiLang, type OwnerAuthUser, type OwnerBootstrapDto } from './api';
 import { t } from './i18n';
-import { biometricAvailable, startApprovalWatch, stopApprovalWatch, verifyBiometric, type WatchTexts } from './owner-native';
+import { biometricAvailable, startApprovalWatch, stopApprovalWatch, enrollCredential, clearCredentials, type WatchTexts } from './owner-native';
 import './styles.css';
 
 /** 지문 잠금을 켠 상태에서 앱을 이만큼 넘게 뒤로 보내 두면 다시 잠근다 (원본 사장님앱과 같은 3분) */
@@ -52,7 +54,7 @@ function OwnerApp() {
   const [savedBioUser, setSavedBioUser] = useState<OwnerAuthUser | null>(() => ownerApi.getSavedBiometricUser());
   const [loginIdInput, setLoginIdInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [enableBiometric, setEnableBiometric] = useState(true);
+  const [enableBiometric, setEnableBiometric] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [boot, setBoot] = useState<OwnerBootstrapDto | null>(null);
@@ -69,7 +71,7 @@ function OwnerApp() {
     setStoreOffline(false);
     void ownerApi.prepareApkConnection().then((how) => {
       if (how === 'REMOTE') return; // 곧 외부 주소 화면으로 바뀐다
-      setHubInput(ownerApi.getHubUrl());
+      setHubInput(PLAY ? '' : ownerApi.getHubUrl());
       setFindingHub(false);
       if (how === 'UNPAIRED') {
         setAuthError(t('login.relayUnpaired', langRef.current));
@@ -92,6 +94,7 @@ function OwnerApp() {
   const appUpdate = useAppUpdate(/^http:/i.test(ownerApi.getHubUrl()) ? ownerApi.getHubUrl() : null, () => false, user ? 'home' : 'login');
   /** 태블릿 관리(설치 · 잠금) 화면 — 매장주(점주)에게만 보인다 */
   const [showTablets, setShowTablets] = useState(false);
+  const [pushReady, setPushReady] = useState(false);
   const [lang, setLang] = useState<UiLang>('ko');
   const [soldOutSearch, setSoldOutSearch] = useState('');
   const [soldOutCat, setSoldOutCat] = useState('ALL');
@@ -181,6 +184,42 @@ function OwnerApp() {
     return unsub;
   }, [user, refreshData]);
 
+  useEffect(() => {
+    if (!PLAY || !user) return;
+    const link = delivery();
+    const supported = !!boot?.today.approvalPush && !!link;
+    let stopped = false;
+    let next = 0;
+    const check = () => {
+      if (supported && !document.hidden && Date.now() >= next) link?.postMessage('bind');
+    };
+    if (link) link.onmessage = async ({ data }) => {
+      if (stopped || !supported) return;
+      const valid = /^[\w-]{16}\.[\w-]{128,1800}$/.test(data);
+      const ready = valid && await ownerApi.registerApprovalPush(data).catch(() => false);
+      if (!stopped) {
+        setPushReady(ready);
+        next = Date.now() + (ready ? 600000 : 2500);
+      }
+    };
+    const resume = () => {
+      if (document.hidden) return;
+      void refreshData();
+      next = 0;
+      check();
+    };
+    setPushReady(false);
+    check();
+    const timer = setInterval(check, 3000);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      stopped = true;
+      if (link) link.onmessage = null;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [user, boot?.today.approvalPush, refreshData]);
+
   // 승인 요청 60초 카운트다운 표시용 1초 타이머 (승인 탭이 열려 있거나 대기 건이 있을 때만 가볍게 동작)
   const pendingApprovalCount = useMemo(
     () => (boot?.approvals ?? []).filter((a) => a.status === 'PENDING' && Date.parse(a.expiresAt) > nowTick).length,
@@ -216,21 +255,31 @@ function OwnerApp() {
 
   // 로그인해 있는 동안 백그라운드에서 승인 요청을 받아 휴대폰 알림으로 띄운다 (APK 만)
   useEffect(() => {
-    if (user) void startApprovalWatch(ownerApi.getHubUrl(), watchTexts(langRef.current));
+    if (!PLAY && user) void startApprovalWatch(ownerApi.getHubUrl(), watchTexts(langRef.current));
   }, [user]);
 
   const handleLogin = async () => {
     setAuthError(null);
     try {
       const logged = await ownerApi.login(loginIdInput, passwordInput);
-      setUser(logged);
+      setLoginIdInput('');
+      setPasswordInput('');
       if (enableBiometric && bioReady) {
-        ownerApi.saveBiometricUser(logged);
-        setSavedBioUser(logged);
+        try {
+          await clearCredentials();
+          await enrollCredential(ownerApi.getHubUrl(), loginIdInput.trim(), passwordInput, t('bio.promptTitle', lang));
+          ownerApi.saveBiometricUser(logged, loginIdInput.trim());
+          setSavedBioUser(logged);
+        } catch {
+          ownerApi.saveBiometricUser(null);
+          setSavedBioUser(null);
+        }
       } else {
+        await clearCredentials().catch(() => {});
         ownerApi.saveBiometricUser(null);
         setSavedBioUser(null);
       }
+      setUser(logged);
     } catch (e) {
       const err = e as Error & { status?: number; code?: string };
       if (err.status === 400 || err.status === 401 || err.status === 403) {
@@ -245,7 +294,17 @@ function OwnerApp() {
   useEffect(() => {
     const onSessionEnded = () => {
       setUser(null);
-      void stopApprovalWatch();
+      setLoginIdInput('');
+      setPasswordInput('');
+      if (PLAY) {
+        ownerApi.saveBiometricUser(null);
+        setSavedBioUser(null);
+        setBoot(null);
+        setPushReady(false);
+        setSeenAlertKeys([]);
+        setTab('TODAY');
+      }
+      if (!PLAY) void stopApprovalWatch();
       setAuthError(tr('adminAuth.sessionEnded', lang));
     };
     window.addEventListener(OWNER_SESSION_ENDED_EVENT, onSessionEnded);
@@ -255,26 +314,15 @@ function OwnerApp() {
   const handleBiometricQuickUnlock = async () => {
     if (!savedBioUser || !bioReady) return;
     setAuthError(null);
-    if (!(await verifyBiometric(t('bio.promptTitle', lang), t('bio.promptSub', lang, { name: savedBioUser.name })))) {
+    try {
+      const logged = await ownerApi.loginBiometric(t('bio.promptTitle', lang));
+      setUser(logged);
+    } catch {
       setAuthError(t('bio.failed', lang));
       return;
     }
-    // 허브가 이 기기의 로그인 세션을 아직 받아 줄 때만 PIN 없이 들어간다
-    if (!(await ownerApi.hasLiveSession())) {
-      setAuthError(tr('adminAuth.sessionEnded', lang));
-      return;
-    }
-    setUser(savedBioUser);
     notify(t('bio.welcome', lang, { name: savedBioUser.name, role: savedBioUser.roleName }));
   };
-
-  // 앱을 열면(계산대 찾기가 끝난 뒤) 지문 확인 창을 바로 띄운다 — 한 번만
-  const autoBioTried = useRef(false);
-  useEffect(() => {
-    if (findingHub || !bioReady || !savedBioUser || user || autoBioTried.current) return;
-    autoBioTried.current = true;
-    void handleBiometricQuickUnlock();
-  }, [findingHub, bioReady, savedBioUser, user]);
 
   // 지문 잠금을 켰으면, 3분 넘게 뒤로 가 있다 돌아올 때 다시 잠그고 지문을 묻는다
   useEffect(() => {
@@ -284,8 +332,9 @@ function OwnerApp() {
       if (document.visibilityState === 'hidden') {
         hiddenAt = Date.now();
       } else if (hiddenAt !== null && Date.now() - hiddenAt > RELOCK_AFTER_MS) {
+        void ownerApi.logout();
+        if (!PLAY) void stopApprovalWatch();
         setUser(null);
-        autoBioTried.current = false;
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -302,7 +351,7 @@ function OwnerApp() {
   );
 
   // 새 버전 띠 — 로그인 화면과 홈 둘 다에 보인다 (2026-12-01 사용자 결정: 로그인 때 한 번, 홈에 들어올 때 한 번 확인)
-  const updateBanner = appUpdate.offer && (
+  const updateBanner = !PLAY && appUpdate.offer && (
     <div className="rounded-2xl bg-indigo-600 text-white p-3 space-y-1">
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-extrabold">{t('upd.available', lang, { v: appUpdate.offer.versionName })}</span>
@@ -340,7 +389,11 @@ function OwnerApp() {
               {langSelect}
               <button
                 type="button"
-                onClick={() => setShowHubSheet(!showHubSheet)}
+                onClick={() => {
+                  if (remotePlay) {
+                    void ownerApi.disconnectPlay().then(() => delivery()?.postMessage('local'));
+                  } else setShowHubSheet(!showHubSheet);
+                }}
                 className="h-10 px-3 whitespace-nowrap rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200 font-bold"
               >
                 {t('login.server', lang)}
@@ -357,7 +410,8 @@ function OwnerApp() {
               <div className="font-bold text-slate-300">{t('login.hubLabel', lang)}</div>
               <div className="flex gap-1.5">
                 <input
-                  type="text"
+                  type={PLAY ? 'password' : 'text'}
+                  autoComplete="off"
                   value={hubInput}
                   onChange={(e) => setHubInput(e.target.value)}
                   className="flex-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 font-mono text-xs"
@@ -366,6 +420,7 @@ function OwnerApp() {
                   type="button"
                   onClick={async () => {
                     try {
+                      if (PLAY) setHubInput('');
                       if ((await ownerApi.setManualHubUrl(hubInput)) === 'REMOTE') return; // 외부 주소 화면으로 넘어간다
                       setShowHubSheet(false);
                       setAuthError(null);
@@ -408,7 +463,7 @@ function OwnerApp() {
               onClose={() => setShowQr(false)}
               onResult={(text) => {
                 setShowQr(false);
-                setHubInput(text);
+                setHubInput(PLAY ? '' : text);
                 void ownerApi
                   .setManualHubUrl(text)
                   .then((how) => {
@@ -562,17 +617,19 @@ function OwnerApp() {
             <button
               type="button"
               onClick={() => {
-                // 빠른 재진입을 켜 두지 않았으면 잠글 때 허브의 세션도 끝낸다
-                // (지문 잠금을 켰으면 세션과 승인 요청 알림은 그대로 두고 화면만 잠근다)
-                if (!savedBioUser) {
-                  void ownerApi.logout();
-                  void stopApprovalWatch();
-                }
+                void ownerApi.logout();
+                setLoginIdInput('');
+                setPasswordInput('');
+                setEnableBiometric(false);
+                setBoot(null);
+                setSeenAlertKeys([]);
+                setTab('TODAY');
+                if (!PLAY) void stopApprovalWatch();
                 setUser(null);
               }}
               className="h-10 w-10 flex items-center justify-center rounded-xl bg-slate-800 text-base font-bold text-slate-400"
-              title={t(savedBioUser ? 'hdr.lock' : 'hdr.logout', lang)}
-              aria-label={t(savedBioUser ? 'hdr.lock' : 'hdr.logout', lang)}
+              title={t('hdr.logout', lang)}
+              aria-label={t('hdr.logout', lang)}
             >
               <LogoutIcon size={20} />
             </button>
@@ -972,7 +1029,7 @@ function OwnerApp() {
              =============================================================== */}
           {tab === 'STORE' && (
             <section className="space-y-4">
-              {user?.isAdmin && (
+              {!PLAY && user?.isAdmin && (
                 <button
                   type="button"
                   onClick={() => setShowTablets(true)}
@@ -1076,8 +1133,11 @@ function OwnerApp() {
                 <div className="space-y-1.5 text-xs">
                   <div className="flex justify-between p-2 rounded-lg bg-slate-900">
                     <span className="font-bold">{t('store.hub', lang)}</span>
-                    <span className="text-emerald-400 font-bold">{t('store.hubOk', lang, { url: boot.hubUrl })}</span>
+                    <span className="text-emerald-400 font-bold">{t('store.hubOk', lang, { url: displayHub(boot.hubUrl) })}</span>
                   </div>
+                  {PLAY && <div className={pushReady ? 'text-emerald-400' : 'text-amber-300'}>
+                    {t(pushReady ? 'push.active' : 'push.inactive', lang)}
+                  </div>}
                   {boot.status.devices.map((dv) => (
                     <div key={dv.deviceId} className="flex justify-between p-2 rounded-lg bg-slate-900">
                       <span className="font-semibold">{deviceDisplayName(dv, lang)}</span>
@@ -1190,7 +1250,7 @@ function OwnerApp() {
           )}
         </main>
 
-        {showTablets && <TabletManager lang={lang} onClose={() => setShowTablets(false)} onToast={notify} />}
+        {!PLAY && showTablets && <TabletManager lang={lang} onClose={() => setShowTablets(false)} onToast={notify} />}
 
         {/* 하단 한 손 네비게이션 탭 바 */}
         <nav className="fixed bottom-0 w-full max-w-md bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-5 py-1.5 px-1 z-40">

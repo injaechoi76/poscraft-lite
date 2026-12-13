@@ -43,6 +43,9 @@ import { CLOUDFLARE_OAUTH, buildAuthorizeUrl, createOAuthState, createPkcePair, 
 import { relayLookup } from './relay-dns.js';
 import { reqText } from './request-lang.js';
 
+export const relayConfigFingerprint = (rc: { workerUrl: string; workerName: string; accountId: string; relaySecret: string }): string =>
+  sha256(JSON.stringify([rc.workerUrl, rc.workerName, rc.accountId, sha256(rc.relaySecret)]));
+
 export type ExternalAccessMode = 'OFF' | 'RELAY';
 export type ExternalConnectionState = 'STOPPED' | 'STARTING' | 'RUNNING' | 'ERROR';
 
@@ -59,6 +62,8 @@ export interface CloudflareApiOverrides {
 
 export interface ExternalAccessContext {
   clearExternalPush?: () => void;
+  relayInstallationId?: string | null;
+  relayApproval?: { matches: (fingerprint: string) => boolean; approve: (fingerprint: string) => void };
   openedDb: OpenedLiteDb;
   domain: StoreDomainService;
   /** 사원번호 + PIN 확인 (실패 잠금 포함) */
@@ -293,14 +298,17 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
       .run();
   };
 
+  const hostBinding = ctx.relayInstallationId ? sha256(ctx.relayInstallationId) : null;
+  const ownsRelay = (rc: ReturnType<typeof loadRelayConfig>) => Boolean(hostBinding && rc?.hostBinding === hostBinding && ctx.relayApproval?.matches(relayConfigFingerprint(rc)));
   const loadRelayConfig = () => db.select().from(externalRelayConfig).where(eq(externalRelayConfig.id, 'MAIN')).get() ?? null;
 
   // external_relay_config.custom_hostname 열은 DB 에 남아 있지만 읽지도 쓰지도 않는다 (내 도메인 기능 없앰, 2026-12-02)
   const saveRelayConfig = (next: { workerUrl: string; relaySecret: string; accountId: string; workerName: string }) => {
     const updatedAt = new Date().toISOString();
+    const bound = { ...next, hostBinding };
     db.insert(externalRelayConfig)
-      .values({ id: 'MAIN', ...next, updatedAt })
-      .onConflictDoUpdate({ target: externalRelayConfig.id, set: { ...next, updatedAt } })
+      .values({ id: 'MAIN', ...bound, updatedAt })
+      .onConflictDoUpdate({ target: externalRelayConfig.id, set: { ...bound, updatedAt } })
       .run();
   };
 
@@ -574,6 +582,10 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
       configError = ltext('ext.workerMissing');
       return;
     }
+    if (!ownsRelay(rc)) {
+      configError = ltext('ext.relayHostMismatch');
+      return;
+    }
     if (!gateway) gateway = await buildGateway();
     relay.start({ url: rc.workerUrl, secret: rc.relaySecret });
   };
@@ -598,6 +610,8 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
       publicUrl: relay.state === 'RUNNING' && rc ? rc.workerUrl : null,
       relayWorkerUrl: rc?.workerUrl ?? null,
       relayWorkerName: rc?.workerName ?? null,
+      localRelayConfirmed: ownsRelay(rc),
+      canConfirmLocalRelay: Boolean(hostBinding && ctx.relayApproval && rc && (!rc.hostBinding || rc.hostBinding === hostBinding)),
       apiTokenTemplateUrl: buildApiTokenTemplateUrl(),
       devices: db
         .select()
@@ -633,22 +647,35 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
 
   mainApp.get('/api/external-access', async (req) => statusPayload(req.uiLang));
 
+  // 점주가 표시 주소를 직접 대조한 뒤 기존 설정을 이 설치에 귀속한다. Cloudflare 는 변경하지 않는다.
+  mainApp.post('/api/external-access/confirm-local', async (req, reply) => {
+    const body = z.object({ workerUrl: z.string(), confirm: z.literal(true) }).parse(req.body);
+    if (!requireSettingsAuthority(req, reply)) return reply;
+    const rc = loadRelayConfig();
+    if (!hostBinding || !ctx.relayApproval || loadMode() !== 'OFF' || !rc || body.workerUrl !== rc.workerUrl || (rc.hostBinding && rc.hostBinding !== hostBinding)) {
+      return reply.code(409).send({ code: 'RELAY_CONFIRM_FAILED', message: reqText(req, 'ext.relayHostMismatch') });
+    }
+    ctx.relayApproval.approve(relayConfigFingerprint(rc));
+    db.update(externalRelayConfig).set({ hostBinding }).where(eq(externalRelayConfig.id, 'MAIN')).run();
+    return statusPayload(req.uiLang);
+  });
+
   mainApp.put('/api/external-access', async (req, reply) => {
     const body = z.object({ auth: AuthSchema.optional(), mode: z.enum(['OFF', 'RELAY']) }).parse(req.body);
     if (!requireSettingsAuthority(req, reply)) return reply;
     if (body.mode === 'RELAY' && !loadRelayConfig()) {
       return reply.code(400).send({ code: 'VALIDATION_ERROR', message: reqText(req, 'ext.connectFirst') });
     }
+    if (body.mode === 'RELAY' && !ownsRelay(loadRelayConfig())) {
+      return reply.code(409).send({ code: 'RELAY_HOST_MISMATCH', message: reqText(req, 'ext.relayHostMismatch') });
+    }
     saveMode(body.mode);
     await apply();
     return statusPayload(req.uiLang);
   });
 
-  /** 중계 Worker 태그 "poscraft-store-hub-xxxx" — 이 매장이 올린 옛 Worker 만 골라 지우는 표시 */
-  const storeTag = (): string | null => {
-    const uid = ctx.hubUid?.();
-    return uid ? `poscraft-store-${uid.toLowerCase().replace(/[^a-z0-9-]/g, '-')}` : null;
-  };
+  // 허브 지문은 DB 와 함께 복제된다. 새 배포는 독립적인 태그를 발급한다.
+  const storeTag = (): string => `poscraft-store-hub-${randomBytes(12).toString('hex')}`;
 
   /**
    * 매장주 Cloudflare 계정에 중계 Worker 를 올리고 고정 주소를 만든다 (토큰 붙여넣기 · Cloudflare 로그인 공통).
@@ -659,7 +686,11 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
     storeId: string,
     lang: UiLang,
   ): Promise<{ ok: true } | { ok: false; status: number; code: string; message: string }> => {
+    if (!hostBinding || !ctx.relayApproval) return { ok: false, status: 409, code: 'RELAY_HOST_MISMATCH', message: serverText('ext.relayHostMismatch', lang) };
     const previous = loadRelayConfig();
+    if (previous && (!ownsRelay(previous) || previous.workerName !== storeId) && db.select().from(externalDevices).all().length) {
+      return { ok: false, status: 409, code: 'RELAY_DEVICES_PRESENT', message: serverText('ext.relayDevicesPresent', lang) };
+    }
     const relaySecret = randomBytes(32).toString('base64url');
     let deployed;
     try {
@@ -683,7 +714,9 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
     const workerUrl =
       ctx.cloudflareApi?.workerUrlFor?.(deployed.workerName, deployed.accountSubdomain) ??
       `https://${deployed.workerName}.${deployed.accountSubdomain}.workers.dev`;
-    saveRelayConfig({ workerUrl, relaySecret, accountId: deployed.accountId, workerName: deployed.workerName });
+    const savedRelay = { workerUrl, relaySecret, accountId: deployed.accountId, workerName: deployed.workerName };
+    saveRelayConfig(savedRelay);
+    ctx.relayApproval.approve(relayConfigFingerprint(savedRelay));
     saveMode('RELAY');
     await apply();
     return { ok: true };
