@@ -12,7 +12,7 @@
   #define AppSourceDir "..\TEMP\win-unpacked"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.1.9"
+  #define AppVersion "0.1.10"
 #endif
 
 [Setup]
