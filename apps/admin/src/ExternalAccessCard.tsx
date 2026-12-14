@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { tr, type CoreDictKey, type UiLang } from '@poscraft-lite/core';
 import { adminApi, type ExternalAccessStatusDto } from './api';
 import { QrCodeSvg } from './QrCodeSvg';
@@ -45,6 +45,13 @@ export function ExternalAccessCard({ lang, onToast }: { lang: UiLang; onToast: (
   /** Cloudflare 공식 로그인을 쓸 수 있는지 · 로그인 창을 연 시각(결과를 기다리는 동안) */
   const [oauthReady, setOauthReady] = useState(false);
   const [oauthWaitingSince, setOauthWaitingSince] = useState<string | null>(null);
+  /** 브라우저가 로그인 창(팝업)을 막았을 때 직접 여는 링크 주소 */
+  const [oauthBlockedUrl, setOauthBlockedUrl] = useState<string | null>(null);
+  /** 링크를 보이는 까닭 — 브라우저가 팝업을 막음 · 동의 화면으로 보내기 전에 로그인 창이 닫힘 */
+  const [oauthIssue, setOauthIssue] = useState<'blocked' | 'closed'>('blocked');
+  const oauthPopup = useRef<Window | null>(null);
+  /** 같은 결과를 두 번 알리지 않게 (끝 페이지 알림 · 3초 읽기가 겹칠 때) */
+  const oauthHandled = useRef<string | null>(null);
 
   const refresh = useCallback(async (syncForm: boolean) => {
     try {
@@ -68,23 +75,41 @@ export function ExternalAccessCard({ lang, onToast }: { lang: UiLang; onToast: (
     );
   }, [refresh]);
 
-  // 로그인 창을 연 뒤에는 결과(주소 만들기 성공 · 실패)가 올 때까지 3초마다 본다 (최대 10분)
+  // 로그인 창을 연 뒤에는 결과(주소 만들기 성공 · 실패)를 허브에서 읽는다 (최대 10분)
+  const checkOauthResult = useCallback(async () => {
+    if (!oauthWaitingSince || oauthHandled.current === oauthWaitingSince) return;
+    if (Date.now() - Date.parse(oauthWaitingSince) > 10 * 60_000) {
+      setOauthWaitingSince(null);
+      setOauthBlockedUrl(null);
+      return;
+    }
+    const r = await adminApi.getCloudflareLoginResult().catch(() => null);
+    if (r?.last && Date.parse(r.last.at) >= Date.parse(oauthWaitingSince) && oauthHandled.current !== oauthWaitingSince) {
+      oauthHandled.current = oauthWaitingSince;
+      setOauthWaitingSince(null);
+      setOauthBlockedUrl(null);
+      onToast(r.last.ok ? t('ext.toast.deployed') : t('ext.toast.failed', { label: t('ext.oauth.button'), error: r.last.message }));
+      await refresh(true);
+    }
+  }, [oauthWaitingSince, onToast, refresh]);
+
+  // 3초마다 읽고, 로그인 창의 끝 페이지(허브 · 같은 출처)가 BroadcastChannel 로 알리면 바로 읽는다 — 알림 내용은 믿지 않고 허브 결과로.
+  // 관리자 웹을 다른 출처(127.0.0.1 · LAN 주소)로 열었으면 알림이 오지 않지만 3초 읽기로 반영된다
   useEffect(() => {
     if (!oauthWaitingSince) return;
-    const timer = window.setInterval(async () => {
-      if (Date.now() - Date.parse(oauthWaitingSince) > 10 * 60_000) {
-        setOauthWaitingSince(null);
-        return;
-      }
-      const r = await adminApi.getCloudflareLoginResult().catch(() => null);
-      if (r?.last && Date.parse(r.last.at) >= Date.parse(oauthWaitingSince)) {
-        setOauthWaitingSince(null);
-        onToast(r.last.ok ? t('ext.toast.deployed') : t('ext.toast.failed', { label: t('ext.oauth.button'), error: r.last.message }));
-        await refresh(true);
-      }
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [oauthWaitingSince, onToast, refresh]);
+    const timer = window.setInterval(() => void checkOauthResult(), 3000);
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel('poscraft-cf-login');
+      channel.onmessage = () => void checkOauthResult();
+    } catch {
+      channel = null;
+    }
+    return () => {
+      window.clearInterval(timer);
+      channel?.close();
+    };
+  }, [oauthWaitingSince, checkOauthResult]);
 
   // 연결되는 동안과 QR 을 띄워 둔 동안에는 상태(연결됨 · 등록된 기기)를 자동으로 다시 읽는다
   const shouldPoll = status?.connectionState === 'STARTING' || status?.connectionState === 'ERROR' || pair !== null;
@@ -152,14 +177,63 @@ export function ExternalAccessCard({ lang, onToast }: { lang: UiLang; onToast: (
     });
 
   // Cloudflare 공식 로그인: 매장주가 본인 Cloudflare 계정으로 동의하면 허브가 주소를 만든다 (토큰을 복사 · 붙여넣지 않는다)
-  const startCloudflareLogin = () =>
-    run('ext.oauth.button', async () => {
+  // 작은 로그인 창(팝업)을 화면 가운데 연다. 누르자마자 빈 창을 열어야 브라우저가 팝업으로 막지 않고, 막혔는지도 알 수 있다.
+  // 로그인 창이 이 화면을 건드리지 못하게 opener 를 끊고 동의 화면으로 보낸다(Cloudflare 화면은 COOP 로 어차피 끊긴다).
+  // [다시 열기](reopen): 예전 로그인 창에 아직 닿으면(동의 화면으로 가기 전) 그 창을 다시 쓴다. Cloudflare 화면(COOP)에 들어간 창은
+  // 닫을 수도 이름으로 다시 쓸 수도 없어(Chrome · Edge 159 시험) 새 창을 열고 예전 창을 닫으라고 알린다 — 허브는 최근 요청만 받는다.
+  const startCloudflareLogin = (reopen = false) => {
+    let popup: Window | null = null;
+    /** 예전 빈 창을 다시 썼으면 새 창이 아니다 — '예전 창 닫으세요' 대신 '열었습니다' */
+    let reused = false;
+    if (IS_OWNER) {
+      const reuse = oauthPopup.current && !oauthPopup.current.closed ? oauthPopup.current : null;
+      if (reuse) {
+        popup = reuse;
+        reused = true;
+        popup.focus();
+      } else {
+        const w = 520;
+        const h = 720;
+        const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+        const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+        popup = window.open('about:blank', 'poscraft-cf-login', `popup,width=${w},height=${h},left=${left},top=${top}`);
+        if (popup) popup.opener = null;
+      }
+      oauthPopup.current = popup;
+    }
+    return run('ext.oauth.button', async () => {
       const startedAt = new Date().toISOString();
-      const r = await adminApi.startCloudflareLogin({ storeId: storeId.trim() });
-      window.open(r.authorizeUrl, '_blank', 'noopener');
+      let r: { authorizeUrl: string };
+      try {
+        r = await adminApi.startCloudflareLogin({ storeId: storeId.trim() });
+      } catch (e) {
+        popup?.close();
+        throw e;
+      }
+      // 동의 화면으로 실제로 보냈을 때만 "열었습니다" — 막혔거나(창 없음) 시작 전에 사용자가 창을 닫았으면 링크와 그 까닭을 보인다
+      const sent = Boolean(popup && !popup.closed);
+      if (sent) {
+        popup!.location.href = r.authorizeUrl;
+        setOauthBlockedUrl(null);
+      } else {
+        setOauthIssue(popup ? 'closed' : 'blocked');
+        setOauthBlockedUrl(r.authorizeUrl);
+      }
       setOauthWaitingSince(startedAt);
-      onToast(t('ext.oauth.opened'));
+      onToast(t(sent ? (reopen && !reused ? 'ext.oauth.reopened' : 'ext.oauth.opened') : popup ? 'ext.oauth.closedEarly' : 'ext.oauth.blocked'));
     });
+  };
+
+  const cancelCloudflareLogin = () => {
+    setOauthWaitingSince(null);
+    setOauthBlockedUrl(null);
+    try {
+      oauthPopup.current?.close();
+    } catch {
+      // 이미 닫힘
+    }
+    oauthPopup.current = null;
+  };
 
   const createPair = () =>
     run('ext.btn.makeQr', async () => {
@@ -293,6 +367,24 @@ export function ExternalAccessCard({ lang, onToast }: { lang: UiLang; onToast: (
                 {oauthWaitingSince ? t('ext.oauth.waiting') : `☁️ ${t('ext.oauth.button')}`}
               </button>
             </div>
+            {oauthWaitingSince && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {oauthBlockedUrl && (
+                  <>
+                    <span className="font-bold text-amber-700">{t(oauthIssue === 'closed' ? 'ext.oauth.closedEarly' : 'ext.oauth.blocked')}</span>
+                    <a href={oauthBlockedUrl} target="_blank" rel="noopener noreferrer" className="font-extrabold text-orange-600 underline">
+                      {t('ext.oauth.openLink')}
+                    </a>
+                  </>
+                )}
+                <button type="button" disabled={locked || !storeIdOk} onClick={() => void startCloudflareLogin(true)} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-700 disabled:opacity-50">
+                  {t('ext.oauth.reopen')}
+                </button>
+                <button type="button" onClick={cancelCloudflareLogin} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-500">
+                  {t('ext.oauth.cancel')}
+                </button>
+              </div>
+            )}
             {preview(`https://${sid}.${t('ext.relay.loginAccountId')}.workers.dev`)}
             <p className={hintCls}>{t('ext.oauth.help')}</p>
           </div>

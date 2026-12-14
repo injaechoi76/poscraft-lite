@@ -122,11 +122,59 @@ describe('Cloudflare 로그인 (OAuth · PKCE)', () => {
     expect(CLOUDFLARE_OAUTH.scopes).toEqual(['workers-scripts.admin', 'account-settings.read']);
   });
 
+  it('로그인을 다시 시작하면 가장 최근 요청만 쓸 수 있다 — 남아 있는 예전 로그인 창에서 끝내도 주소를 또 만들지 않는다', async () => {
+    const stateOf = async () => new URL(((await start(hub, { storeId: 'my-store' }, owner)).json() as { authorizeUrl: string }).authorizeUrl).searchParams.get('state')!;
+    const older = await stateOf();
+    const newer = await stateOf();
+    const before = tokenCalls.length;
+    const stale = await hub.app.inject({ method: 'GET', url: `/api/external-access/oauth/callback?code=old&state=${older}`, remoteAddress: '127.0.0.1' });
+    expect(stale.statusCode).toBe(400);
+    expect(tokenCalls.length).toBe(before);
+    const fresh = await hub.app.inject({ method: 'GET', url: `/api/external-access/oauth/callback?code=new&state=${newer}`, remoteAddress: '127.0.0.1' });
+    expect(fresh.statusCode).not.toBe(400);
+    expect(tokenCalls.length).toBe(before + 1);
+    expect(tokenCalls.at(-1)!.get('code')).toBe('new');
+  });
+
+  it('지금 요청과 이어지지 않는 콜백(예전 · 모르는 state, 다른 기기)은 결과를 바꾸지 않는다 — 관리자 웹 기다림이 잘못 끝나지 않게', async () => {
+    const result = async () => ((await hub.app.inject({ method: 'GET', url: '/api/external-access/oauth/result' })).json() as { last: { ok: boolean; at: string } | null }).last;
+    const stateOf = async () => new URL(((await start(hub, { storeId: 'my-store' }, owner)).json() as { authorizeUrl: string }).authorizeUrl).searchParams.get('state')!;
+    const older = await stateOf();
+    const newer = await stateOf();
+    expect(await result()).toBeNull();
+    // 예전 창(대체된 요청) · 모르는 state · LAN 기기: 끝 페이지는 실패 안내지만 결과는 그대로, 관리자 웹에 알리지도 · 스스로 닫지도 않는다
+    const stale = await hub.app.inject({ method: 'GET', url: `/api/external-access/oauth/callback?code=old&state=${older}`, remoteAddress: '127.0.0.1' });
+    expect(stale.statusCode).toBe(400);
+    expect(stale.body).not.toContain('BroadcastChannel');
+    expect(stale.body).not.toContain('window.close');
+    const unknown = await hub.app.inject({ method: 'GET', url: '/api/external-access/oauth/callback?code=x&state=AAAAAAAAAAAAAAAAAAAAAAAA.4110', remoteAddress: '127.0.0.1' });
+    expect(unknown.statusCode).toBe(400);
+    const lan = await hub.app.inject({ method: 'GET', url: `/api/external-access/oauth/callback?code=x&state=${newer}`, remoteAddress: '192.168.1.40' });
+    expect(lan.statusCode).toBe(403);
+    expect(await result()).toBeNull();
+    // LAN 기기가 부른 것도 지금 요청을 쓰지 않는다 — 같은 PC 의 새 창 콜백은 그대로 처리 · 기록
+    const fresh = await hub.app.inject({ method: 'GET', url: `/api/external-access/oauth/callback?code=new&state=${newer}`, remoteAddress: '127.0.0.1' });
+    expect(fresh.statusCode).not.toBe(400);
+    expect(fresh.body).toContain('BroadcastChannel');
+    const last = await result();
+    expect(last).not.toBeNull();
+    expect(tokenCalls.at(-1)!.get('code')).toBe('new');
+    // 이미 쓴 요청을 다시 부르면 결과는 그대로(앞의 기록 유지)
+    await hub.app.inject({ method: 'GET', url: `/api/external-access/oauth/callback?code=again&state=${newer}`, remoteAddress: '127.0.0.1' });
+    expect(await result()).toEqual(last);
+  });
+
   it('동의를 취소하면 그 사실을 보여 준다', async () => {
     const res = await start(hub, { storeId: 'my-store' }, owner);
     const state = new URL((res.json() as { authorizeUrl: string }).authorizeUrl).searchParams.get('state')!;
     const cb = await hub.app.inject({ method: 'GET', url: `/api/external-access/oauth/callback?error=access_denied&state=${state}`, remoteAddress: '127.0.0.1' });
     expect(cb.statusCode).toBe(400);
     expect(cb.body).toContain('access_denied');
+    // 끝 페이지는 관리자 웹에 끝난 것만 알리고(실패 — 닫지 않음), state 는 스크립트에 넣지 않는다
+    const script = cb.body.slice(cb.body.indexOf('<script>'), cb.body.indexOf('</script>'));
+    expect(script).toContain('poscraft-cf-login');
+    expect(script).toContain('"ok":false');
+    expect(script).not.toContain(state);
+    expect(cb.body).not.toContain('window.close');
   });
 });

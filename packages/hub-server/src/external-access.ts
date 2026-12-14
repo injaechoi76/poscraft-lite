@@ -40,6 +40,7 @@ import {
   inspectRelayAccount,
 } from './cloudflare-deploy.js';
 import { CLOUDFLARE_OAUTH, buildAuthorizeUrl, createOAuthState, createPkcePair, exchangeOAuthCode, isCloudflareOAuthReady, type CloudflareOAuthConfig } from './cloudflare-oauth.js';
+import { oauthResultPage } from './oauth-result-page.js';
 import { relayLookup } from './relay-dns.js';
 import { reqText } from './request-lang.js';
 
@@ -780,7 +781,9 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
     const cfg = oauthCfg();
     if (!isCloudflareOAuthReady(cfg)) return reply.code(409).send({ code: 'OAUTH_NOT_READY', message: reqText(req, 'ext.oauthNotReady') });
     if (!STORE_ID_PATTERN.test(body.storeId)) return reply.code(400).send({ code: 'VALIDATION_ERROR', message: reqText(req, 'ext.storeIdFormat') });
-    for (const [k, v] of oauthPending) if (Date.now() - v.createdAt > OAUTH_TTL_MS) oauthPending.delete(k);
+    // 로그인은 가장 최근 요청 하나만 쓸 수 있다 — 관리자 웹 [다시 열기]로 새 창을 띄우면, Cloudflare 화면(COOP)에 있는
+    // 예전 로그인 창은 닫을 수도 다시 쓸 수도 없다. 그 창에서 끝내도 주소를 또 만들지 않고 만료 안내만 보이게 한다
+    oauthPending.clear();
     const { verifier, challenge } = createPkcePair();
     const { nonce, state } = createOAuthState(req.socket.localPort ?? 4110);
     oauthPending.set(nonce, {
@@ -793,12 +796,6 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
     return { authorizeUrl: buildAuthorizeUrl(cfg, state, challenge) };
   });
 
-  const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const oauthPage = (lang: UiLang, ok: boolean, message: string) =>
-    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>POSCraft Lite</title>` +
-    `<body style="font-family:sans-serif;max-width:560px;margin:48px auto;padding:0 20px;line-height:1.6">` +
-    `<h2>${ok ? '✅' : '⚠️'} POSCraft Lite</h2><p>${escapeHtml(message)}</p><p style="color:#64748b">${escapeHtml(serverText('ext.oauthCloseWindow', lang))}</p></body>`;
-
   // 정거장이 넘겨준 1회용 코드 (같은 PC 의 브라우저가 열므로 loopback 만 받는다 — 세션 없이 state 난수 · PKCE 로 확인)
   mainApp.get('/api/external-access/oauth/callback', async (req, reply) => {
     const q = req.query as { code?: string; state?: string; error?: string; error_description?: string };
@@ -807,10 +804,15 @@ export function registerExternalAccess(mainApp: FastifyInstance, ctx: ExternalAc
     const lang = pending?.lang ?? req.uiLang;
     const send = (status: number, ok: boolean, message: string) => {
       oauthLast = { ok, message, at: new Date().toISOString() };
-      return reply.code(status).type('text/html; charset=utf-8').send(oauthPage(lang, ok, message));
+      return reply.code(status).type('text/html; charset=utf-8').send(oauthResultPage(lang, ok, message));
     };
-    if (!isLoopback(req.ip)) return send(403, false, serverText('ext.mainPcOnly', lang));
-    if (!pending || Date.now() - pending.createdAt > OAUTH_TTL_MS) return send(400, false, serverText('ext.oauthExpired', lang));
+    // 지금 기다리는 로그인과 이어지지 않는 콜백 — 다른 기기, 모르는 · 대체된 · 이미 쓴 state — 은 결과(oauthLast)를 바꾸지 않고
+    // 안내만 보인다(관리자 웹에 알리지도 · 스스로 닫지도 않음). [다시 열기] 뒤 남은 예전 창이나 LAN 기기가 매장주의 기다림을 끝내지 못하게
+    const unrelated = (status: number, message: string) =>
+      reply.code(status).type('text/html; charset=utf-8').send(oauthResultPage(lang, false, message, false));
+    if (!isLoopback(req.ip)) return unrelated(403, serverText('ext.mainPcOnly', lang));
+    if (!pending) return unrelated(400, serverText('ext.oauthExpired', lang));
+    if (Date.now() - pending.createdAt > OAUTH_TTL_MS) return send(400, false, serverText('ext.oauthExpired', lang));
     oauthPending.delete(nonce);
     if (q.error || !q.code) return send(400, false, serverText('ext.oauthDenied', lang, { detail: q.error_description || q.error || '' }));
     let token: string;
