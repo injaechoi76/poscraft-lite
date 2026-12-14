@@ -30,6 +30,7 @@ import { prepareDatabaseBeforeOpen } from './restore-startup.js';
 import { isCustomerDisplayRole } from './customer-display-rules.js';
 import { resolveRendererIndexHtml } from './renderer-entry.js';
 import { quitAfterHubClosed } from './shutdown.js';
+import { syncRoleFileCountry } from './role-country.js';
 
 // 원본 POS(%APPDATA%\POS)와 절대 섞이지 않도록 POSCraft-Lite 전용 데이터 폴더 사용
 app.setName('POSCraft-Lite');
@@ -37,6 +38,21 @@ app.setName('POSCraft-Lite');
 export type { InstalledExecutableRole } from './device-role.js';
 
 let hub: RunningHubServer | null = null;
+
+/**
+ * 매장 DB 를 가진 역할(허브가 있는 통합 · 2-PC 메인 · 2-PC 관리자+DB)에서 역할 파일 국가를 DB 국가로 맞춘다 (role-country.ts).
+ * 관리자 웹에서 국가를 바꿔도 허브가 이 프로그램에 알리는 길이 없어, 허브를 켤 때와 모든 창이 닫혀 끝나기 전에 맞춘다
+ * — 설치 파일은 계산대를 끈 뒤에 실행하므로 끝나기 전에 맞추면 다음 설치가 바뀐 국가를 본다.
+ */
+function syncRoleCountryWithDb(): void {
+  if (!hub) return;
+  try {
+    const r = syncRoleFileCountry(path.join(app.getPath('userData'), 'device-role.json'), hub.domain.getSettings().country);
+    if (r === 'updated' || r === 'failed') console.log(`[device-role] country ${r}`);
+  } catch (e) {
+    console.error('[device-role] country sync failed', e);
+  }
+}
 
 /**
  * Windows USB 드라이버 프린터 무음(Silent) 인쇄 브릿지:
@@ -320,6 +336,7 @@ async function createWindows() {
         : {}),
     });
     targetHubUrl = `http://127.0.0.1:${hub.port}`;
+    syncRoleCountryWithDb();
   } else {
     // 2) 보조 계산대(SUB_POS) 및 KDS PC 전용 설치본:
     //    [1단계 Fixed IP] -> [2단계 UDP 비콘 / mDNS] -> [3단계 현재 서브넷 1~254 스캔 + hubUid/MAC 대조] -> [4단계 연결 불가 화면]
@@ -428,6 +445,7 @@ async function createWindows() {
 app.whenReady().then(() => void createWindows());
 
 app.on('window-all-closed', () => {
+  syncRoleCountryWithDb();
   quitAfterHubClosed(hub, () => {
     if (process.platform !== 'darwin') app.quit();
   });

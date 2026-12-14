@@ -47,6 +47,14 @@ Type: files; Name: "{group}\Reset fixed IP after router change.lnk"
 Type: files; Name: "{group}\매장 밖 관리자 PC 허용(VPN).lnk"
 Type: files; Name: "{group}\Izinkan PC admin di luar toko (VPN).lnk"
 Type: files; Name: "{group}\Allow admin PC outside the shop (VPN).lnk"
+; 웹 화면 번들(index-<해시>.js/css)은 빌드마다 이름이 바뀌어, 다시 설치할 때마다 예전 파일이 쌓였다(v0.1.0~v0.1.7 238개).
+; 설치 전에 각 앱의 assets 안 파일만 지운다 — 같은 설치가 새 번들 · index.html 을 다시 넣는다. assets 에는 번들만 있고
+; 사진 · 광고(DB 옆 media) · downloads · tools · approval-sender.txt · app.asar 는 건드리지 않는다. Inno 와일드카드는 마지막 경로에만 되므로 앱마다 적는다
+Type: files; Name: "{app}\resources\web\pos\assets\*"
+Type: files; Name: "{app}\resources\web\admin\assets\*"
+Type: files; Name: "{app}\resources\web\kds\assets\*"
+Type: files; Name: "{app}\resources\web\table-order\assets\*"
+Type: files; Name: "{app}\resources\web\owner\assets\*"
 
 [Icons]
 Name: "{autodesktop}\POSCraft Lite"; Filename: "{app}\POSCraft-Lite.exe"
