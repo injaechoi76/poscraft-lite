@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 승인 알림 발신 주소 규칙 — 허브와 같은 함수 (먼저 corepack pnpm run build 로 core 가 빌드돼 있어야 한다)
+import { normalizeApprovalSender } from '../packages/core/dist/index.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const now = new Date();
@@ -107,8 +109,9 @@ const RES = path.join(UNPACKED, 'resources');
 const senderFile = path.join(ROOT, 'TEMP/play/approval-sender.txt');
 const sender = process.env.POS_LITE_APPROVAL_SENDER ?? (fs.existsSync(senderFile) ? fs.readFileSync(senderFile, 'utf8').trim() : '');
 if (sender) {
-  if (!/^https:\/\/lite-approval-[a-f0-9]+\.[a-z0-9-]+\.workers\.dev$/.test(sender)) throw Error('Invalid approval sender');
-  fs.writeFileSync(path.join(RES, 'approval-sender.txt'), sender);
+  const origin = normalizeApprovalSender(sender);
+  if (!origin) throw Error('Invalid approval sender');
+  fs.writeFileSync(path.join(RES, 'approval-sender.txt'), origin);
 }
 copyDir(path.join(ROOT, 'apps/pos/dist/renderer'), path.join(RES, 'web/pos'));
 copyDir(path.join(ROOT, 'apps/admin/dist'), path.join(RES, 'web/admin'));

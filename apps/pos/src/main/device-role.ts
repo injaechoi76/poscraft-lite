@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 export const INSTALLED_EXECUTABLE_ROLES = [
   'ALL_IN_ONE',
   'MAIN_POS_ONLY',
@@ -29,6 +31,20 @@ export function parseDeviceRoleConfig(rawJson: string): DeviceRoleConfig | null 
     // malformed JSON
   }
   return null;
+}
+
+/**
+ * 설치 때 고른 국가 — 설치 프로그램이 역할 파일(device-role.json)에 쓴 country (KR · ID).
+ * 시작 메뉴 바로가기 이름이 이 국가로 정해진다(2026-12-14 사용자 결정 — 관리자 웹에서 매장 국가를 바꿔도 그대로). 계산대는 이 파일을 고치지 않는다.
+ * 파일이 없거나 깨졌거나 국가가 없으면 undefined.
+ */
+export function readInstallCountry(cfgPath: string): 'KR' | 'ID' | undefined {
+  try {
+    const cfg = parseDeviceRoleConfig(readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, ''));
+    return cfg?.country === 'KR' || cfg?.country === 'ID' ? cfg.country : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 포트 설정값(환경 변수)을 해석한다. 비었거나 1~65535 정수가 아니면 fallback. */

@@ -15,3 +15,5 @@ export * from './credits.js';
 export * from './latest-only.js';
 export * from './table-name.js';
 export * from './device-admin-pin.js';
+export * from './shortcut-names.js';
+export * from './approval-sender.js';

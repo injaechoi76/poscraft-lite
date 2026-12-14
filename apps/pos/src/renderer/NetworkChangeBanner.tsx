@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { tr, type NetworkChangeNoticeDto, type UiLang } from '@poscraft-lite/core';
+import { startMenuShortcutName, tr, type NetworkChangeNoticeDto, type UiLang } from '@poscraft-lite/core';
 
 /** 확인을 누른 알림 (감지 시각으로 구분 — 다음에 또 바뀌면 다시 보인다) */
 const ACK_KEY = 'poscraft_lite_network_change_ack';
@@ -29,7 +29,8 @@ export function NetworkChangeBanner({ notice, lang }: { notice: NetworkChangeNot
       <div>{tr('net.change.step1', lang)}</div>
       <div>{tr('net.change.step2', lang)}</div>
       <div>{tr('net.change.step3', lang)}</div>
-      <div>{tr('net.change.step4', lang)}</div>
+      {/* 바로가기 이름은 화면 언어가 아니라 설치 때 고른 국가로 설치 프로그램이 정한 실제 이름 (허브가 알림에 싣는 installCountry) */}
+      <div>{tr('net.change.step4', lang, { shortcut: startMenuShortcutName('rebind', notice.installCountry) })}</div>
       {notice.hubUrls.length > 1 && <div className="font-bold text-amber-300">{tr('net.change.multi', lang)}</div>}
     </div>
   );

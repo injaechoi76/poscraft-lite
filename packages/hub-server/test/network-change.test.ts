@@ -19,13 +19,17 @@ describe('공유기 교체 알림 (network-state.json)', () => {
     .map((n) => extractSubnetPrefix3(n.address))
     .filter((v): v is string => Boolean(v));
 
-  const bootOnce = async (dir: string, installRole?: 'ADMIN_DB_ONLY') => {
+  const bootOnce = async (dir: string, installRole?: 'ADMIN_DB_ONLY', extra: { storeCountry?: 'KR' | 'ID'; installCountry?: string } = {}) => {
     fs.mkdirSync(dir, { recursive: true });
     const opened = openLiteDb(path.join(dir, 'store.sqlite'));
-    initializeStoreIfEmpty(opened, { storeName: 'Net Change', country: 'KR', seedSampleCatalog: false });
-    const hub = await startLiteHubServer({ openedDb: opened, host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true, ...(installRole ? { installRole } : {}) });
+    initializeStoreIfEmpty(opened, { storeName: 'Net Change', country: extra.storeCountry ?? 'KR', seedSampleCatalog: false });
+    const hub = await startLiteHubServer({
+      openedDb: opened, host: '127.0.0.1', port: 0, enableUdpBeacon: false, allowDefaultPins: true,
+      ...(installRole ? { installRole } : {}),
+      ...(extra.installCountry ? { installCountry: extra.installCountry } : {}),
+    });
     const boot = (await (await fetch(`http://127.0.0.1:${hub.port}/api/store/bootstrap`)).json()) as {
-      networkChange: { from: string[]; to: string[]; hubUrls: string[] } | null;
+      networkChange: { from: string[]; to: string[]; hubUrls: string[]; installCountry: string } | null;
     };
     await hub.close();
     opened.close();
@@ -49,6 +53,21 @@ describe('공유기 교체 알림 (network-state.json)', () => {
     fs.writeFileSync(path.join(dir, 'network-state.json'), JSON.stringify({ subnets: ['10.250.250'], change: null }));
     const { boot } = await bootOnce(dir, 'ADMIN_DB_ONLY');
     expect(boot.networkChange).toBeNull();
+  });
+
+  // 안내 ④ 는 시작 메뉴 바로가기 이름을 부른다 — 그 이름은 설치 때 고른 국가(역할 파일 country)로 정해지므로, 관리자 웹에서 매장 국가를 바꿔도 설치 국가를 준다
+  it.skipIf(liveSubnets.length === 0)('알림에 설치 국가를 싣는다 — KR 로 설치한 PC 의 매장 국가가 ID 여도 KR, 설치 국가를 모르면(개발 허브) 매장 국가', async () => {
+    for (const [name, extra, expected] of [
+      ['install-kr-store-id', { storeCountry: 'ID', installCountry: 'KR' }, 'KR'],
+      ['install-id-store-kr', { storeCountry: 'KR', installCountry: 'ID' }, 'ID'],
+      ['no-install-country', { storeCountry: 'ID' }, 'ID'],
+    ] as const) {
+      const dir = path.join(WORK, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'network-state.json'), JSON.stringify({ subnets: ['10.250.250'], change: null }));
+      const { boot } = await bootOnce(dir, undefined, extra);
+      expect(boot.networkChange?.installCountry, name).toBe(expected);
+    }
   });
 
   it.skipIf(liveSubnets.length === 0)('처음 켠 PC 나 같은 공유기면 알리지 않는다', async () => {

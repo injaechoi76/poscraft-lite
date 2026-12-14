@@ -1287,11 +1287,11 @@ export const CORE_DICT = {
     ja: '③ 端末アプリは数秒でレジを自動で見つけます。1分たっても見つからない場合は、そのアプリの［再試行］を押すか上のアドレスを入力してください。',
   },
   'net.change.step4': {
-    id: '④ Instalasi standar (tanpa IP tetap) tidak perlu mengubah pengaturan di PC kasir. Jika memilih IP tetap saat instalasi, jalankan "Atur ulang IP tetap saat ganti router" di menu Start. Akses eksternal aplikasi pemilik tetap sama.',
-    ko: '④ 고정 IP 를 쓰지 않는 기본 설치는 계산대 PC 에서 바꿀 설정이 없습니다. 설치 때 고정 IP 를 골랐다면 시작 메뉴의 "네트워크 공유기 교체 시 고정 IP 자동 재설정"을 실행하세요. 사장님앱 외부 접속은 그대로입니다.',
-    en: '④ The standard install (no fixed IP) needs no setting change on the counter PC. If you chose a fixed IP at install, run "Reset fixed IP after router change" from the Start menu. Owner app external access stays the same.',
-    zh: '④ 未使用固定 IP 的标准安装无需在收银电脑上更改设置。若安装时选择了固定 IP，请在开始菜单运行“更换路由器时自动重设固定 IP”。店主应用外部访问保持不变。',
-    ja: '④ 固定IPを使わない標準インストールでは、レジPCで変える設定はありません。インストール時に固定IPを選んだ場合は、スタートメニューの「ルーター交換時に固定IPを自動再設定」を実行してください。オーナーアプリの外部接続はそのままです。',
+    id: '④ Instalasi standar (tanpa IP tetap) tidak perlu mengubah pengaturan di PC kasir. Jika memilih IP tetap saat instalasi, jalankan pintasan "{shortcut}" di menu Start. Akses eksternal aplikasi pemilik tetap sama.',
+    ko: '④ 고정 IP 를 쓰지 않는 기본 설치는 계산대 PC 에서 바꿀 설정이 없습니다. 설치 때 고정 IP 를 골랐다면 시작 메뉴의 "{shortcut}" 바로가기를 실행하세요. 사장님앱 외부 접속은 그대로입니다.',
+    en: '④ The standard install (no fixed IP) needs no setting change on the counter PC. If you chose a fixed IP at install, run the Start menu shortcut "{shortcut}". Owner app external access stays the same.',
+    zh: '④ 未使用固定 IP 的标准安装无需在收银电脑上更改设置。若安装时选择了固定 IP，请在开始菜单运行快捷方式“{shortcut}”。店主应用外部访问保持不变。',
+    ja: '④ 固定IPを使わない標準インストールでは、レジPCで変える設定はありません。インストール時に固定IPを選んだ場合は、スタートメニューのショートカット「{shortcut}」を実行してください。オーナーアプリの外部接続はそのままです。',
   },
   'net.change.multi': {
     id: 'PC ini punya beberapa jaringan (kabel · Wi-Fi). Tablet harus berada di jaringan yang sama dengan salah satu alamat di atas (tiga angka depan sama).',

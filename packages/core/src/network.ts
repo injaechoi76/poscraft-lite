@@ -161,6 +161,8 @@ export interface NetworkChangeNoticeDto {
   detectedAt: string;
   /** 지금 기기가 붙을 계산대 주소 (대역마다) */
   hubUrls: string[];
+  /** 설치 때 고른 국가(역할 파일 country, 모르면 매장 국가) — 안내가 부르는 시작 메뉴 바로가기 이름이 이 국가로 정해진다 */
+  installCountry: string;
 }
 
 export function extractSubnetPrefix3(ip: string | null | undefined): string | null {

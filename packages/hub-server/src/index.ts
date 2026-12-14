@@ -51,6 +51,7 @@ import {
   type StoreAdsConfig,
   type UiLang,
   isValidDeviceAdminPin,
+  normalizeApprovalSender,
   pinLockAfterFailure,
   readPinLock,
   verifyDeviceAdminPin,
@@ -386,6 +387,8 @@ const MemberUpsertSchema = z.object({
 
 export interface HubServerOptions {
   approvalSender?: string;
+  /** 설치 때 고른 국가(계산대가 역할 파일 country 를 넘긴다). 시작 메뉴 바로가기 이름이 이 국가로 정해져, 공유기 교체 안내가 그 이름을 부른다. 없으면 매장 국가 */
+  installCountry?: string;
   openedDb: OpenedLiteDb;
   host?: string;
   port?: number;
@@ -558,6 +561,8 @@ export interface NetworkChangeNotice {
   detectedAt: string;
   /** 지금 기기가 붙을 계산대 주소 (대역마다) */
   hubUrls: string[];
+  /** 설치 때 고른 국가 (모르면 매장 국가) — 안내 ④ 의 바로가기 이름용 */
+  installCountry: string;
 }
 
 const MEDIA_MIME: Record<string, string> = {
@@ -975,7 +980,11 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
     if (opts.installRole === 'ADMIN_DB_ONLY') return null;
     const c = networkState.change;
     if (!c || Date.now() - Date.parse(c.detectedAt) > NETWORK_CHANGE_NOTICE_MS) return null;
-    return { ...c, hubUrls: detectStoreLanAdapters().map((a) => `http://${a.ipAddress}:${port}`) };
+    return {
+      ...c,
+      hubUrls: detectStoreLanAdapters().map((a) => `http://${a.ipAddress}:${port}`),
+      installCountry: opts.installCountry ?? domain.getSettings().country,
+    };
   };
 
   // ============================================================================
@@ -1962,7 +1971,8 @@ export async function startLiteHubServer(opts: HubServerOptions): Promise<Runnin
   });
 
   const sender = opts.approvalSender ?? process.env.POS_LITE_APPROVAL_SENDER;
-  const pushOrigin = sender && /^https:\/\/lite-approval-[a-f0-9]+\.[a-z0-9-]+\.workers\.dev$/.test(sender) ? sender : null;
+  // 발신 주소 규칙은 설치 파일 만들기와 같은 함수 하나 — 맞지 않으면 알림 기능만 끈다
+  const pushOrigin = normalizeApprovalSender(sender);
   app.get('/api/owner/bootstrap', async (req) => {
     const lang = req.uiLang;
     refreshExpiredApprovals();
