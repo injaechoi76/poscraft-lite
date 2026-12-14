@@ -165,7 +165,7 @@ Selama router toko menyala, pesanan, layar dapur, pesan di meja, dan pembayaran 
 Hanya lewat VPN seperti Tailscale. Port forwarding di router toko tidak didukung — kasir menolak koneksi dari IP publik, karena fitur perangkat dan kunci sinkronisasi akan terbuka ke internet.
 
 1. Pasang Tailscale (atau VPN lain yang memberi alamat `100.x.x.x`) di PC kasir utama dan PC admin, lalu masuk ke VPN yang sama di kedua PC.
-2. Di PC kasir utama, jalankan sekali menu Start → POSCraft Lite → **매장 밖 관리자 PC 허용(VPN)** (Izinkan PC admin di luar toko; Windows meminta izin). Hanya TCP 4110 dari rentang VPN yang dibuka.
+2. Di PC kasir utama, jalankan sekali menu Start → POSCraft Lite → **Izinkan PC admin di luar toko (VPN)** (Windows meminta izin; nama pintasan mengikuti negara toko — di toko Korea: **매장 밖 관리자 PC 허용(VPN)**). Hanya TCP 4110 dari rentang VPN yang dibuka.
 3. Di PC admin, buka web admin → Pengaturan → Tautan 2-PC dan ketik alamat VPN PC kasir utama (`100.x.x.x`) di [Alamat kasir utama]. Jika sudah tertaut, pakai [Ubah alamat kasir utama] — tidak ditautkan ulang dan perubahan yang belum terkirim tetap dikirim.
 4. Saat menautkan pertama kali, masukkan nomor karyawan dan PIN pemilik.
 </details>

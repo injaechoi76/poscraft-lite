@@ -107,7 +107,7 @@
 ### 7.2 순서
 
 1. 메인 계산대 PC 와 관리자 PC 에 VPN(Tailscale 등)을 설치하고 같은 VPN 에 로그인한다.
-2. 메인 계산대 PC 에서 시작 메뉴 → POSCraft Lite → **매장 밖 관리자 PC 허용(VPN)** 을 한 번 실행한다(2-PC 메인 설치에만 있는 바로가기 — 1-PC 통합 PC 에는 관리자 PC 가 붙지 못한다, 스스로 관리자 권한으로 다시 켜짐). `tools/setup-network.ps1 -AllowVpn -Apply` 가 방화벽 규칙 `POSCraft Lite Hub TCP VPN`(인바운드 TCP 4110, 원격 주소 `100.64.0.0/10`)을 만든다. 끄기는 `-RemoveVpn -Apply`, 프로그램을 지우면 규칙도 지운다.
+2. 메인 계산대 PC 에서 시작 메뉴 → POSCraft Lite → **매장 밖 관리자 PC 허용(VPN)** 을 한 번 실행한다(바로가기 이름은 매장 국가를 따른다 — KR 이 이름, ID **Izinkan PC admin di luar toko (VPN)**, 그 밖 영어 · 설치기 `ShortcutName`. 2-PC 메인 설치에만 있는 바로가기 — 1-PC 통합 PC 에는 관리자 PC 가 붙지 못한다, 스스로 관리자 권한으로 다시 켜짐). `tools/setup-network.ps1 -AllowVpn -Apply` 가 방화벽 규칙 `POSCraft Lite Hub TCP VPN`(인바운드 TCP 4110, 원격 주소 `100.64.0.0/10`)을 만든다. 끄기는 `-RemoveVpn -Apply`, 프로그램을 지우면 규칙도 지운다.
    - 기본 규칙(LocalSubnet)만으로는 안 된다 — Tailscale 어댑터가 `/32` 라 상대 VPN 주소가 "같은 대역"에 들지 않는다(이 PC 에서 본 것, 다른 VPN 설정은 다를 수 있다).
 3. 관리자 PC 의 관리자 웹 > 설정 > 2-PC 연결에서 [메인 계산대 주소]에 메인 PC 의 VPN 주소(`100.x.x.x`, 포트를 빼면 4110)를 넣고 점주 PIN 으로 연결한다. VPN 너머의 메인 계산대는 [메인 계산대 찾기]로는 찾을 수 없다.
 4. 이미 매장 안에서 연결해 둔 관리자 PC 를 VPN 으로 옮길 때는 [메인 주소 바꾸기]를 쓴다(7.4).

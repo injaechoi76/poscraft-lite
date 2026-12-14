@@ -38,16 +38,35 @@ UninstallDisplayIcon={app}\POSCraft-Lite.exe
 ; 계산대 프로그램(Electron) 실행 폴더 전체 — 웹 화면 · 기본 사진 · 태블릿용 APK · 네트워크 스크립트는 resources 안에 있다
 Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; 시작 메뉴 바로가기 이름은 매장 국가를 따른다(아래 ShortcutName). 다시 설치(무인 포함)할 때 모든 언어 이름을 먼저 지우고
+; [Icons] 가 지금 국가 이름으로 다시 만든다 — 예전 한국어 고정 이름이나 국가를 바꾸기 전 이름이 남지 않게
+Type: files; Name: "{group}\네트워크 공유기 교체 시 고정 IP 자동 재설정.lnk"
+Type: files; Name: "{group}\Atur ulang IP tetap saat ganti router.lnk"
+Type: files; Name: "{group}\Reset fixed IP after router change.lnk"
+Type: files; Name: "{group}\매장 밖 관리자 PC 허용(VPN).lnk"
+Type: files; Name: "{group}\Izinkan PC admin di luar toko (VPN).lnk"
+Type: files; Name: "{group}\Allow admin PC outside the shop (VPN).lnk"
+
 [Icons]
 Name: "{autodesktop}\POSCraft Lite"; Filename: "{app}\POSCraft-Lite.exe"
 ; 관리자 권한 없이 켜지면 스크립트가 관리자 권한으로 다시 켜지고, -Pause 로 결과(실패면 오류)를 본 뒤 창을 닫는다
-Name: "{group}\네트워크 공유기 교체 시 고정 IP 자동 재설정"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -RebindNewNetwork -Apply -Pause"; Check: IsStoreServerRole
+Name: "{group}\{code:ShortcutName|Rebind}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -RebindNewNetwork -Apply -Pause"; Check: IsStoreServerRole
 ; 매장 밖 관리자+DB PC 를 VPN(Tailscale 등, 100.64.0.0/10)으로 붙일 때 2-PC 메인 계산대 PC 에서 한 번 — 스크립트가 관리자 권한으로 다시 켜진다
 ; (1-PC 통합 PC 에는 관리자 PC 가 붙지 못하므로 넣지 않는다)
-Name: "{group}\매장 밖 관리자 PC 허용(VPN)"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -AllowVpn -Apply -Pause"; Check: IsTwoPcMainRole
+Name: "{group}\{code:ShortcutName|Vpn}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\resources\tools\setup-network.ps1"" -AllowVpn -Apply -Pause"; Check: IsTwoPcMainRole
 
 [Run]
 Filename: "{app}\POSCraft-Lite.exe"; Description: "POSCraft Lite 실행"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; 프로그램을 지울 때 시작 메뉴 바로가기를 언어와 상관없이 모두 지운다
+Type: files; Name: "{group}\네트워크 공유기 교체 시 고정 IP 자동 재설정.lnk"
+Type: files; Name: "{group}\Atur ulang IP tetap saat ganti router.lnk"
+Type: files; Name: "{group}\Reset fixed IP after router change.lnk"
+Type: files; Name: "{group}\매장 밖 관리자 PC 허용(VPN).lnk"
+Type: files; Name: "{group}\Izinkan PC admin di luar toko (VPN).lnk"
+Type: files; Name: "{group}\Allow admin PC outside the shop (VPN).lnk"
 
 [UninstallRun]
 ; 설치 때 연 방화벽 규칙 · 매장 밖 관리자 PC(VPN) 허용 규칙을 지운다 (보조 계산대 · KDS-PC 에는 규칙이 없어 아무 일도 없다)
@@ -403,6 +422,35 @@ function SelectedCountryCode(): String;
 begin
   if CountryPage.Values[1] then Result := 'ID'
   else Result := 'KR';
+end;
+
+// 시작 메뉴 바로가기 이름에 쓸 매장 국가 — 무인 재설치(설정 보존)는 이 PC 의 기존 국가, 그 밖에는 설치 화면에서 고른 국가
+function ShortcutCountry(): String;
+begin
+  if WizardSilent() and (ExistingRole <> '') and (ExistingCountry <> '') then Result := ExistingCountry
+  else Result := SelectedCountryCode();
+end;
+
+// 시작 메뉴 바로가기 이름 (매장 기본 언어 규칙과 같게: KR 한국어 · ID 인도네시아어 · 그 밖 영어)
+// 이름을 바꾸면 위 [InstallDelete] · [UninstallDelete] 목록에도 넣는다
+function ShortcutName(Param: String): String;
+var
+  C: String;
+begin
+  C := ShortcutCountry();
+  if Param = 'Rebind' then
+  begin
+    if C = 'KR' then Result := '네트워크 공유기 교체 시 고정 IP 자동 재설정'
+    else if C = 'ID' then Result := 'Atur ulang IP tetap saat ganti router'
+    else Result := 'Reset fixed IP after router change';
+  end
+  else if Param = 'Vpn' then
+  begin
+    if C = 'KR' then Result := '매장 밖 관리자 PC 허용(VPN)'
+    else if C = 'ID' then Result := 'Izinkan PC admin di luar toko (VPN)'
+    else Result := 'Allow admin PC outside the shop (VPN)';
+  end
+  else Result := 'POSCraft Lite ' + Param;
 end;
 
 // Inno Setup 에는 BoolToStr 가 없다 — JSON 의 true/false 로 바꾼다
