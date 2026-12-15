@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  Download it and give it a try. If you like it, please give it a <a href="https://github.com/injaechoi76/poscraft-lite">★ star on GitHub</a>.
+  Download it and try it out — if you like it, please give it a <a href="https://github.com/injaechoi76/poscraft-lite">⭐ Star</a>.
 </p>
 
 <p align="center">

@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  Unduh dan coba dulu. Kalau suka, mohon beri <a href="https://github.com/injaechoi76/poscraft-lite">★ bintang di GitHub</a>.
+  Unduh dan coba dulu — kalau suka, mohon beri <a href="https://github.com/injaechoi76/poscraft-lite">⭐ Star</a>.
 </p>
 
 <p align="center">

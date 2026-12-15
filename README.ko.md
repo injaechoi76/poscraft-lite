@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  받아서 써 보시고, 마음에 드시면 <a href="https://github.com/injaechoi76/poscraft-lite">GitHub 별(★)</a> 하나 부탁드립니다.
+  다운로드해서 써 보시고, 마음에 드셨다면 <a href="https://github.com/injaechoi76/poscraft-lite">⭐ Star</a> 부탁드려요
 </p>
 
 <p align="center">
