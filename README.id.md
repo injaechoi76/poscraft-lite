@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  Unduh dan coba dulu. Kalau suka, mohon beri <a href="https://github.com/injaechoi76/poscraft-lite">★ bintang di GitHub</a>.
+</p>
+
+<p align="center">
   <img src="docs/images/demo.gif" alt="Pesan di tablet meja → langsung muncul di layar dapur → tampilan meja di kasir" width="860">
 </p>
 

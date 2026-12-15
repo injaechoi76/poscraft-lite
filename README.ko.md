@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  받아서 써 보시고, 마음에 드시면 <a href="https://github.com/injaechoi76/poscraft-lite">GitHub 별(★)</a> 하나 부탁드립니다.
+</p>
+
+<p align="center">
   <img src="docs/images/demo.gif" alt="테이블오더에서 주문 → 주방 화면에 바로 뜸 → 계산대 테이블 화면" width="860">
 </p>
 

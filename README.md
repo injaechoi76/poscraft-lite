@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  Download it and give it a try. If you like it, please give it a <a href="https://github.com/injaechoi76/poscraft-lite">★ star on GitHub</a>.
+</p>
+
+<p align="center">
   <img src="docs/images/demo.gif" alt="Order on the table tablet → shows up on the kitchen display → register table view" width="860">
 </p>
 
