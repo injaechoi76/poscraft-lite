@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 // 승인 알림 발신 주소 규칙 — 허브와 같은 함수 (먼저 corepack pnpm run build 로 core 가 빌드돼 있어야 한다)
 import { normalizeApprovalSender } from '../packages/core/dist/index.js';
+import { findUnlockedPackages, withInjectWorkspacePackages } from './lockfile-guard.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const now = new Date();
@@ -53,7 +54,32 @@ fs.mkdirSync(WORK, { recursive: true });
 // 1) 계산대 앱을 실행용 폴더로 펼친다 (작업공간 패키지도 실제 파일로 복사된 node_modules)
 // 평평한 구조 + 실제 복사: 기본(링크) 방식이면 펼친 폴더의 패키지가 작업공간 원본을 가리켜,
 // 아래의 Electron 용 다시 빌드가 개발용 better-sqlite3 를 덮어쓴다 (2026-11-29 시험에서 실제로 그렇게 시도했다)
-run('corepack', ['pnpm', '--config.node-linker=hoisted', '--config.package-import-method=copy', '--filter', '@poscraft-lite/pos', 'deploy', '--prod', '--legacy', DEPLOY], { cwd: ROOT });
+// 잠금 파일대로 펼친다: pnpm 10 의 --legacy deploy 는 node-linker=hoisted 이면 잠금 파일을 읽지 않고 그날 레지스트리에서 새로 고른다
+// (v0.1.11 첫 포장에 fastq 1.20.4 — 잠금 파일은 1.20.3). 잠금 파일 deploy 는 inject-workspace-packages=true 를 요구하고, 펼친 폴더의
+// frozen 설치가 그 값을 잠금 파일 settings 와 대조하므로 deploy 하는 동안만 settings 에 그 한 줄을 넣고 끝나면 원래 바이트로 되돌린다.
+const LOCKFILE = path.join(ROOT, 'pnpm-lock.yaml');
+const lockText = fs.readFileSync(LOCKFILE, 'utf8');
+// Ctrl+C: 리스너가 없으면 Windows 에서 이 프로세스가 바로 죽어 finally 가 돌지 않는다(그 한 줄이 잠금 파일에 남는다).
+// 붙잡아 두면 deploy(자식)만 멈추고 아래 finally 가 되돌린 뒤 오류로 끝난다. 창을 닫거나 강제 종료해 남았으면 다음 실행이 지우는 법을 알린다.
+const holdSigint = () => {};
+process.on('SIGINT', holdSigint);
+fs.writeFileSync(LOCKFILE, withInjectWorkspacePackages(lockText));
+try {
+  run('corepack', ['pnpm', '--config.node-linker=hoisted', '--config.package-import-method=copy', '--config.inject-workspace-packages=true', '--filter', '@poscraft-lite/pos', 'deploy', '--prod', DEPLOY], { cwd: ROOT });
+} finally {
+  fs.writeFileSync(LOCKFILE, lockText);
+  process.off('SIGINT', holdSigint);
+}
+if (fs.readFileSync(LOCKFILE, 'utf8') !== lockText) throw new Error('pnpm-lock.yaml 을 원래대로 되돌리지 못했습니다');
+// 잠금 파일 deploy 는 펼친 폴더에 고친 package.json(작업공간 패키지를 이 PC 절대 경로의 file: 로) · pnpm-lock.yaml 을 쓴다 —
+// 설치본(app.asar)에는 원래 package.json 을 넣고, 잠금 파일은 예전 deploy 처럼 두지 않는다
+fs.copyFileSync(path.join(ROOT, 'apps/pos/package.json'), path.join(DEPLOY, 'package.json'));
+fs.rmSync(path.join(DEPLOY, 'pnpm-lock.yaml'), { force: true });
+// 가드: 펼친 외부 패키지가 하나라도 잠금 파일에 없는 버전이면 멈춘다
+const workspaceNames = fs.readdirSync(path.join(ROOT, 'packages')).map((d) => `@poscraft-lite/${d}`);
+const unlocked = findUnlockedPackages(path.join(DEPLOY, 'node_modules'), lockText, { workspace: workspaceNames });
+if (unlocked.length) throw new Error(`잠금 파일(pnpm-lock.yaml)에 없는 패키지가 펼쳐졌습니다 — 포장을 멈춥니다:\n  ${unlocked.map((p) => `${p.id}  (${p.dir})`).join('\n  ')}`);
+console.log('[잠금 파일] 펼친 외부 패키지가 모두 pnpm-lock.yaml 의 버전입니다');
 const sqliteDir = path.join(DEPLOY, 'node_modules', 'better-sqlite3');
 if (!fs.existsSync(sqliteDir) || !fs.realpathSync(sqliteDir).startsWith(fs.realpathSync(DEPLOY))) {
   throw new Error(`펼친 폴더의 better-sqlite3 가 펼친 폴더 밖을 가리킵니다 (${fs.existsSync(sqliteDir) ? fs.realpathSync(sqliteDir) : '없음'}) — 작업공간 원본을 덮어쓰지 않도록 중단합니다.`);
